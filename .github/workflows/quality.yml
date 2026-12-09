@@ -114,3 +114,32 @@ jobs:
           uv export --locked --no-install-project --format requirements.txt --output-file "$RUNNER_TEMP/tsrp-python-requirements.txt"
           pip-audit -r "$RUNNER_TEMP/tsrp-python-requirements.txt"
         working-directory: backend
+
+  resolve-frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: pnpm/setup@fbda4c85fc2e1e08721cd8763afea8f48d60f024
+        with:
+          runtime: node@22
+          working-directory: frontend
+          cache: true
+          require-lockfile: true
+      - name: Resolve targeted frontend advisory updates
+        working-directory: frontend
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path("package.json")
+          manifest.write_text(manifest.read_text().replace('"next": "^16.4.1"', '"next": "16.4.5"'))
+          settings = Path("pnpm-workspace.yaml")
+          settings.write_text(settings.read_text().replace(
+              "overrides:\n",
+              "overrides:\n  # GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4.\n  'minimatch@>=7.0.0 <11.0.8': 11.0.8\n",
+          ).replace("@16.4.1", "@16.4.5"))
+          PY
+          pnpm install --lockfile-only --no-frozen-lockfile
+          git diff --no-color --unified=2 -- package.json pnpm-lock.yaml pnpm-workspace.yaml
