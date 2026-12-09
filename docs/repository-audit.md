@@ -12,7 +12,7 @@ Baseline: default branch commit [ddad4e6](https://github.com/m1zhar/TSRP/commit/
 
 ## Blockers to release
 
-- Obtain ownership and contribution provenance confirmation, then owner approval for the licence and release. Verify that private vulnerability reporting is enabled, and require the latest review and checks before publishing.
+- Obtain ownership and contribution provenance confirmation, then owner approval for the licence and release. Verify that private vulnerability reporting is enabled. Require an independent review and passing checks on the default branch before publishing. The GitHub connection could not read or edit protected-branch settings.
 - Confirm a sustained live-data path with written rights to retrieval, display, caching and exports. Verify exact revision, runtime routing and request controls in Vercel Preview.
 - Validate score and model assumptions with independent datasets. Current evidence thresholds are policy choices. Automatic financing cost uses a dated USD reference, supported sectors are bounded, and banks require a different valuation approach.
 - Confirm the PyPI project name, create owner-approved trusted publishers and publish reviewed artifacts.
@@ -20,9 +20,9 @@ Baseline: default branch commit [ddad4e6](https://github.com/m1zhar/TSRP/commit/
 
 ## Ecosystem evidence
 
-The GitHub API reported a public repo created 29 July 2026, zero stars, zero forks, zero releases and no detected licence at the baseline. Its PR list had one merge, authored by the owner, and no unique external merged contributor in the lookback window. The public search for merged PRs by the owner in public repositories owned by others returned zero results; GitHub search coverage may vary. Downstream GitHub dependents, registry dependents, downloads and recognized-project roles require verifiable evidence. PyPI returned HTTP 404 for the proposed name on 9 December 2026. Registry names remain unreserved until published.
+The GitHub API reported a public repo created 29 July 2026, zero stars, zero forks, zero releases and no detected licence at the baseline. Its PR list had one merge, authored by the owner, and no unique external merged contributor in the lookback window. The public search for merged PRs by the owner in public repositories owned by others returned zero results; GitHub search coverage may vary. The public GitHub dependency graph showed zero dependent repositories and zero dependent packages. PyPI returned HTTP 404 for the proposed name on 9 December 2026, so there is no verified PyPI download count for TSRP Core. No credited recognized-project role was verified. Registry names remain unreserved until published.
 
-OpenSSF Scorecard assesses security practices. Its public API returned HTTP 404 for TSRP. The official OpenSSF Criticality Score v2.0.4 CLI returned 0.16731 using the default scorer with optional deps.dev collection disabled. The Anthropic threshold for this route is 0.4. The GitHub users API reports the owner's account was created on 26 July 2026, so this account reaches two years on 26 July 2028.
+OpenSSF Scorecard v5.7.0 assessed the default branch at **4.8/10**. The baseline had CI and Dependabot, and its gaps included branch protection, review, licence, security policy and SAST. The published Scorecard API returned HTTP 404. See the [CI evidence](https://github.com/m1zhar/TSRP/actions/runs/48292793321/job/148264343222). The official OpenSSF Criticality Score v2.0.4 CLI returned 0.16731 using the default scorer with optional deps.dev collection disabled. The Anthropic threshold for this route is 0.4. The GitHub users API reports the owner's account was created on 26 July 2026, so this account reaches two years on 26 July 2028.
 
 Anthropic requires every general eligibility condition and a qualifying Maintainer route or discretionary Ecosystem Impact evaluation. General gates include a GitHub account at least two years old and in good standing, recent public open-source activity and a project using an OSI-approved licence. For the impact track, show independent downstream use and the maintainer's role. A prototype, a draft licence and a roadmap do not establish usage.
 
