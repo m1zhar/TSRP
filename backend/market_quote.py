@@ -2,7 +2,7 @@
 
 import math
 
-from engine import normalize_market_currency, quote_currency_major_unit
+from tsrp_core._engine import normalize_market_currency, quote_currency_major_unit
 from financial_data import finite_product, safe_number
 
 

@@ -21,3 +21,7 @@ coverage/
 npm-debug.log*
 pnpm-debug.log*
 yarn-debug.log*
+dist/
+.ipynb_checkpoints/
+.ruff_cache/
+.mypy_cache/

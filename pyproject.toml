@@ -1,0 +1,48 @@
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tsrp-core"
+version = "0.1.0"
+description = "Deterministic equity research, valuation and financial statement analysis"
+readme = "docs/core.md"
+requires-python = ">=3.11,<3.14"
+dependencies = ["pandas>=2.3.3,<3"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business :: Financial",
+]
+
+[project.urls]
+Repository = "https://github.com/m1zhar/TSRP"
+Documentation = "https://github.com/m1zhar/TSRP/blob/main/docs/core.md"
+Issues = "https://github.com/m1zhar/TSRP/issues"
+
+[tool.hatch.build]
+reproducible = true
+exclude = ["**/__pycache__/**", "**/*.pyc"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["backend/tsrp_core"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/backend/tsrp_core", "/docs/core.md", "/pyproject.toml"]
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.mypy]
+python_version = "3.11"
+mypy_path = "backend"
+ignore_missing_imports = true
+disallow_untyped_defs = true
+warn_return_any = true
+
+[[tool.mypy.overrides]]
+module = ["tsrp_core._engine", "tsrp_core._financial", "tsrp_core._methodology", "tsrp_core._valuation_basis"]
+ignore_errors = true

@@ -1,0 +1,10 @@
+name: Feature proposal
+description: Describe a research or integration problem TSRP could solve
+body:
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Research workflow and desired outcome
+      description: Explain who needs this and share a small example with acceptance criteria.
+    validations:
+      required: true

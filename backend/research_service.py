@@ -27,14 +27,19 @@ from curl_cffi.requests.exceptions import (
 )
 import yfinance as yf
 
-from engine import (
+from tsrp_core import (
+    ScoreInputs,
+    average_equity_roe as _average_equity_roe,
+    currency_conversion_rate,
+    discounted_cash_flow,
+    fundamental_score,
+    scenario_value,
+    valuation_sensitivity,
+)
+from tsrp_core._engine import (
     CURRENCY_PROFILES,
-    business_quality_detail,
     clamp,
     currency_profile_is_supported,
-    dcf_enterprise_value,
-    dcf_projection,
-    financial_strength_detail,
     fixed_quote_currency_conversion_rate,
     history_cagr_periods,
     model_rates,
@@ -53,14 +58,15 @@ from financial_data import (
     latest_period_aligned_fcf_detail,
     period_observations,
     period_observations_for_aliases,
+    period_aligned_ratio as _period_ratio,
     safe_number,
     statement_period,
 )
-from methodology import get_sector_model, has_sector_calibration, normalize_sector_label
+from tsrp_core._methodology import get_sector_model, has_sector_calibration, normalize_sector_label
 from provider_utils import get_revenue_estimates, get_ticker_fast_info, get_ticker_info, provider_ticker_matches
 from expectations import revenue_estimate
 from market_quote import resolve_market_cap
-from valuation_basis import capital_cost, operating_cash_flow
+from tsrp_core._valuation_basis import capital_cost, operating_cash_flow
 
 
 MAX_TICKER_LENGTH = 15
@@ -1508,14 +1514,6 @@ def _quote_timestamp(info: dict, fast_info: dict, history: pd.DataFrame, now: da
     return None
 
 
-def _period_ratio(numerator: float | None, numerator_period: str | None, denominator: float | None, denominator_period: str | None) -> float | None:
-    numerator, denominator = finite(numerator), finite(denominator)
-    if numerator is None or denominator is None or denominator <= 0 or not numerator_period or numerator_period != denominator_period:
-        return None
-    result = numerator / denominator
-    return result if math.isfinite(result) else None
-
-
 def _period_age_days(period: str | None, now: datetime | None = None) -> int | None:
     if not period:
         return None
@@ -1540,37 +1538,6 @@ def _exclude_future_statement_periods(frame: pd.DataFrame, now: datetime) -> tup
         else:
             kept_positions.append(position)
     return (frame.iloc[:, kept_positions] if found_future else frame), found_future
-
-
-def _average_equity_roe(net_income: float | None, income_period: str | None, equity_observations: list[tuple[Any, float]]) -> float | None:
-    income = finite(net_income)
-    if income is None or not income_period:
-        return None
-    try:
-        end = pd.Timestamp(income_period).date()
-    except (TypeError, ValueError, OverflowError):
-        return None
-    dated = []
-    for period, value in equity_observations:
-        try:
-            date = pd.Timestamp(period).date()
-        except (TypeError, ValueError, OverflowError):
-            continue
-        amount = finite(value)
-        if amount is not None:
-            dated.append((date, amount))
-    current = next((value for date, value in dated if date == end), None)
-    prior_candidates = [(date, value) for date, value in dated if 330 <= (end - date).days <= 430]
-    if current is None or current <= 0 or not prior_candidates:
-        return None
-    prior = min(prior_candidates, key=lambda item: abs((end - item[0]).days - 365))[1]
-    if prior <= 0:
-        return None
-    average = (current + prior) / 2
-    if not math.isfinite(average) or average <= 0:
-        return None
-    result = income / average
-    return result if math.isfinite(result) else None
 
 
 def _confidence(fields: dict[str, bool], flags: list[dict]) -> str:
@@ -1720,7 +1687,6 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
     sector_methodology_supported = has_sector_calibration(sector)
     if assumptions is not None and not sector_methodology_supported:
         raise ResearchError("unsupported_sector", "TSRP does not have a validated score and valuation method for this company’s sector.", 422)
-    model = get_sector_model(sector)
     rates = model_rates(reporting_currency, sector)
     currency_supported = currency_profile_is_supported(reporting_currency)
     valuation_calibration_supported = sector_methodology_supported and currency_supported
@@ -1851,10 +1817,7 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
                     fx_detail is not None
                     and _fx_detail_aligned_to_market_timestamp(fx_detail, market_at)
                 ):
-                    rate = finite_quotient(
-                        finite_product(source_scale, fx_detail.get("rate")),
-                        target_scale,
-                    )
+                    rate = currency_conversion_rate(source_code, target_code, fx_rate=fx_detail.get("rate"))
                     if rate is not None:
                         steps = []
                         if source_scale != 1.0:
@@ -2159,16 +2122,16 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
         growth_clamped = solver_status in {"below_range", "above_range"}
 
     valuation_projection = None
-    valuation_sensitivity = []
+    sensitivity = []
     if solver_status == "exact":
-        valuation_projection = dcf_projection(revenue, required_growth, selected_margin, discount_rate, terminal_growth, start_margin=unlevered_fcf_margin)
-        # Hold the solved starting growth and margin fixed. Show how changing
-        # the two long-duration assumptions changes firm value, not the score.
-        for rate_delta in (-.01, 0, .01):
-            for growth_delta in (-.005, 0, .005):
-                test_rate, test_growth = discount_rate + rate_delta, terminal_growth + growth_delta
-                value = dcf_enterprise_value(revenue, required_growth, selected_margin, test_rate, test_growth, start_margin=unlevered_fcf_margin) if test_growth >= 0 and .03 <= test_rate <= .20 else None
-                valuation_sensitivity.append({"discount_rate": test_rate, "terminal_growth": test_growth, "enterprise_value": value})
+        valuation_projection = discounted_cash_flow(
+            revenue, required_growth, selected_margin, discount_rate, terminal_growth,
+            start_margin=unlevered_fcf_margin,
+        )
+        sensitivity = valuation_sensitivity(
+            revenue, required_growth, selected_margin, discount_rate, terminal_growth,
+            start_margin=unlevered_fcf_margin,
+        )
 
     estimate_detail = revenue_estimate(estimate_frame, as_of=analysis_now.date())
     consensus_growth, consensus_label = estimate_detail["growth"], estimate_detail["label"]
@@ -2253,45 +2216,20 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
     if sector == "Real Estate":
         flags.append(_flag("Real-estate caveat: this model uses free cash flow and earnings, not property-specific measures."))
 
-    business_detail = business_quality_detail(
-        historical_growth if history_current else None, gross_margin, operating_margin,
-        fcf_margin, roe, debt_to_assets, model,
-    ) if sector_methodology_supported else None
-    scoring_cash = cash if balance_current and cash is not None and cash >= 0 else None
-    scoring_debt = debt if balance_current and debt is not None and debt >= 0 else None
-    financial_detail = financial_strength_detail(
-        scoring_cash, scoring_debt, operating_margin, fcf_margin, debt_to_assets, model,
-    ) if sector_methodology_supported else None
+    score_trace = fundamental_score(ScoreInputs(
+        sector=sector,
+        revenue_growth=historical_growth if history_current else None,
+        operating_margin=operating_margin,
+        reported_fcf_margin=fcf_margin,
+        roe=roe,
+        debt_to_assets=debt_to_assets,
+        cash=cash if balance_current else None,
+        debt=debt if balance_current else None,
+    ))
+    business_detail = score_trace["subscores"]["business_quality"]
+    financial_detail = score_trace["subscores"]["financial_strength"]
     business_quality = business_detail["score"] if business_detail else None
     financial_strength = financial_detail["score"] if financial_detail else None
-    score_required_growth = required_growth
-    score_growth_clamped = growth_clamped or (model_fcf_refused and assumptions is None)
-    if assumptions is not None:
-        # User scenario inputs may change the displayed valuation sensitivity,
-        # but must not flow back into the baseline TSRP Score.
-        score_required_growth = None
-        score_growth_clamped = False
-        if not model_fcf_refused and not stale and revenue_current and balance_current:
-            baseline_solve = solve_supported_required_growth(
-                reporting_currency,
-                sector_methodology_supported,
-                enterprise_value,
-                revenue,
-                model_fcf_margin,
-                estimated_wacc,
-                rates["terminal_growth"],
-                start_margin=unlevered_fcf_margin,
-            )
-            score_required_growth = baseline_solve["growth"]
-            score_growth_clamped = baseline_solve["status"] in {"below_range", "above_range"}
-    score_trace = supported_score_breakdown(
-        business_detail,
-        financial_detail,
-        historical_growth if sector_methodology_supported and history_current else None,
-        score_required_growth if sector_methodology_supported else None,
-        consensus_growth if sector_methodology_supported else None,
-        growth_clamped=score_growth_clamped,
-    )
     final_score = score_trace["score"]
     score_is_defensible = final_score is not None and sector_methodology_supported
 
@@ -2552,7 +2490,7 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
         "unlevered_fcf_margin": unlevered_fcf_margin,
         "valuation_basis": valuation_basis,
         "valuation_projection": valuation_projection,
-        "valuation_sensitivity": valuation_sensitivity,
+        "valuation_sensitivity": sensitivity,
         "model_fcf_margin": selected_margin,
         "model_fcf_note": model_fcf_note,
         "model_fcf_refused": model_fcf_refused and assumptions is None,
@@ -2627,15 +2565,13 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
             and balance_current
             and revenue is not None
         )
-        scenario_ev = dcf_enterprise_value(
+        scenario = scenario_value(
             revenue, assumptions["starting_growth"], assumptions["fcf_margin"],
             assumptions["discount_rate"], assumptions["terminal_growth"],
-            years=FORECAST_YEARS,
-            start_margin=unlevered_fcf_margin if unlevered_fcf_margin is not None else assumptions["fcf_margin"],
+            cash=cash, debt=debt, other_claims=other_claims, start_margin=unlevered_fcf_margin,
         ) if scenario_available else None
         display["scenario"] = {
-            "enterprise_value": scenario_ev,
-            "equity_value": finite(scenario_ev - debt - other_claims + cash) if scenario_ev is not None and balance_current and cash_debt_comparable and debt is not None and debt >= 0 and cash is not None and cash >= 0 else None,
+            **(scenario or {"enterprise_value": None, "equity_value": None}),
             "inputs": assumptions,
             "kind": "user scenario, not a forecast or target price",
         }
@@ -2766,17 +2702,16 @@ def analyze_scenario(symbol: Any, assumptions: Any, basis: Any) -> dict:
     ticker = validate_ticker(symbol)
     values = validate_assumptions(assumptions)
     current = _validate_scenario_basis(ticker, basis)
-    scenario_ev = dcf_enterprise_value(
+    scenario = scenario_value(
         current["revenue"], values["starting_growth"], values["fcf_margin"],
         values["discount_rate"], values["terminal_growth"],
-        years=FORECAST_YEARS,
-        start_margin=current["starting_fcf_margin"] if current["starting_fcf_margin"] is not None else values["fcf_margin"],
+        cash=current["cash"], debt=current["debt"], other_claims=current["other_claims"],
+        start_margin=current["starting_fcf_margin"],
     )
-    if scenario_ev is None:
+    if scenario is None:
         raise ResearchError("scenario_unavailable", "These assumptions do not produce a supported scenario value.", 422)
     return {
-        "enterprise_value": scenario_ev,
-        "equity_value": finite(scenario_ev - current["debt"] - current["other_claims"] + current["cash"]),
+        **scenario,
         "inputs": values,
         "kind": "user scenario using the source facts currently shown; not a forecast or target price",
     }

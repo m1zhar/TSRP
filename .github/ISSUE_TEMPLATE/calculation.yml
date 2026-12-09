@@ -1,0 +1,17 @@
+name: Financial calculation
+description: Report a discrepancy in valuation, accounting, period alignment or scoring
+body:
+  - type: textarea
+    id: inputs
+    attributes:
+      label: Synthetic inputs and observed output
+      description: Include method version, currency, scale, fiscal period and ownership scope.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected output and derivation
+      description: Provide arithmetic or a methodology reference with assumptions.
+    validations:
+      required: true

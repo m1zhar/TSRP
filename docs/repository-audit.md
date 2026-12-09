@@ -1,0 +1,31 @@
+# Repository audit
+
+Baseline: default branch commit [ddad4e6](https://github.com/m1zhar/TSRP/commit/ddad4e68583bd47bb040ad2ca9b7a88c7288fda9), reviewed 9 December 2026.
+
+| Area | Baseline | Draft PR |
+| --- | --- | --- |
+| Architecture | Next.js 16 and TypeScript frontend. Python 3.12 ASGI Vercel service. Hosted workspace uses provider-backed research. | Installable Core within the Python service directory so the service and wheel use shared calculations. Provider networking and provenance stay with the app. |
+| Financial policy | Score-v10, DCF and reverse DCF, aligned reporting periods, quote-unit scaling, signed scenarios and extensive tests. | Public inputs and typed outputs, shared sensitivity and scenario calculations, explicit offline FX and period alignment, and independent arithmetic tests. |
+| Engineering | Locked app dependencies, Dependabot, Python and TypeScript tests, dependency scans, and production smoke checks. Baseline GitHub Quality run 41826731321 succeeded. | Dedicated package matrix with linting and type checks, reproducible wheel and source artifact build, clean install and notebooks, and redacted Gitleaks history scanning. |
+| Governance | No GitHub-detected licence, automated release or security policy. | Owner-review MIT draft, contribution and security policies, PR and issue templates, examples and a release procedure. |
+| Deployment | Vercel Services config checked in. Yahoo transport defaulted off. Local coalescing and provider throttles. | Existing Vercel service layout. Production preview, shared edge rate limit, funded data-provider rights and distribution scope remain outside package verification. |
+
+## Blockers to release
+
+- Obtain ownership and contribution provenance confirmation, then owner approval for the licence and release. Verify that private vulnerability reporting is enabled, and require the latest review and checks before publishing.
+- Confirm a sustained live-data path with written rights to retrieval, display, caching and exports. Verify exact revision, runtime routing and request controls in Vercel Preview.
+- Validate score and model assumptions with independent datasets. Current evidence thresholds are policy choices. Automatic financing cost uses a dated USD reference, supported sectors are bounded, and banks require a different valuation approach.
+- Confirm the PyPI project name, create owner-approved trusted publishers and publish reviewed artifacts.
+- Suggested GitHub description: “Equity research workspace and Python valuation engine for financial statements and caller-supplied data.” Topics: `python`, `equity-research`, `financial-analysis`, `valuation`, `discounted-cash-flow`, `fundamental-analysis`.
+
+## Ecosystem evidence
+
+The GitHub API reported a public repo created 29 July 2026, zero stars, zero forks, zero releases and no detected licence at the baseline. Its PR list had one merge, authored by the owner, and no unique external merged contributor in the lookback window. The public search for merged PRs by the owner in public repositories owned by others returned zero results; GitHub search coverage may vary. Downstream GitHub dependents, registry dependents, downloads and recognized-project roles require verifiable evidence. A proposed package name gives no download credit.
+
+OpenSSF Scorecard assesses security practices. Criticality Score is the separate ecosystem signal specified in Anthropic's terms. Use the workflow's public evidence job and record only successful official outputs. High security scores do not establish adoption or eligibility.
+
+Anthropic requires every general eligibility condition and a qualifying Maintainer route or discretionary Ecosystem Impact evaluation. General gates include a GitHub account at least two years old and in good standing, recent public open-source activity and a project using an OSI-approved licence. For the impact track, show independent downstream use and the maintainer's role. A prototype, a draft licence and a roadmap do not establish usage.
+
+- [Anthropic's official terms](https://www.anthropic.com/claude-for-oss-terms)
+- [OpenSSF Scorecard](https://github.com/ossf/scorecard)
+- [OpenSSF Criticality Score](https://github.com/ossf/criticality_score)
