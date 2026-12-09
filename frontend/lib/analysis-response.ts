@@ -227,16 +227,34 @@ function hasConsistentMonetaryCurrencies(company: UnknownRecord): boolean {
   });
 }
 
-function isScenario(value: unknown): boolean {
+function isAssumptionImpact(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!Array.isArray(value) || value.length > 3) return false;
+  const seen = new Set<string>();
+  return value.every((item) => {
+    if (!isRecord(item) || typeof item.field !== "string"
+      || !["starting_growth", "fcf_margin", "discount_rate"].includes(item.field)
+      || seen.has(item.field) || !isFiniteNumber(item.change)) return false;
+    seen.add(item.field);
+    return true;
+  });
+}
+
+function isScenario(value: unknown): value is NonNullable<Company["scenario"]> {
   return isRecord(value)
     && isNullableNumber(value.enterprise_value)
     && isNullableNumber(value.equity_value)
     && isAssumptions(value.inputs)
+    && isAssumptionImpact(value.assumption_impact)
     && typeof value.kind === "string";
 }
 
 function isCompany(value: unknown): value is Company {
   if (!isRecord(value)) return false;
+
+  if ((value.is_demo !== undefined && typeof value.is_demo !== "boolean")
+    || (value.is_demo === true) !== (value.ticker === "TSRP-DEMO")
+    || !isAssumptionImpact(value.assumption_impact)) return false;
 
   const requiredStrings = [
     "ticker", "company", "exchange", "quote_type", "sector", "industry",
@@ -314,6 +332,12 @@ function isCompany(value: unknown): value is Company {
       || !numbersMatch(score, trace.score)))) return false;
 
   return true;
+}
+
+export function assertScenarioResponse(value: unknown): asserts value is NonNullable<Company["scenario"]> {
+  if (!isScenario(value) || value.enterprise_value === null || value.enterprise_value <= 0) {
+    throw new Error("The scenario returned an unexpected result. Try again.");
+  }
 }
 
 export function assertAnalysisResponse(value: unknown, expectedTicker: string): asserts value is Analysis {

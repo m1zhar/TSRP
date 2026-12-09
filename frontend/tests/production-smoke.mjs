@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { request } from "node:http";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { createHmac } from "node:crypto";
-import { cp, mkdtemp, rm, symlink } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { verifyStudentJourney } from "./student-journey.mjs";
 import { assertAnalysisResponse } from "../lib/analysis-response.ts";
 
 const host = "127.0.0.1";
@@ -27,6 +29,7 @@ async function allocatePort() {
 const frontendPort = await allocatePort();
 const apiPort = await allocatePort();
 const proxyPort = await allocatePort();
+const browserPort = process.env.TSRP_STUDENT_BROWSER_TEST === "1" ? await allocatePort() : null;
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, "../..");
 const configuredPython = process.env.TSRP_PYTHON;
@@ -38,6 +41,7 @@ if (configuredPython) {
 }
 const publicOrigin = `http://${host}:${proxyPort}`;
 const canonicalOrigin = "https://tsrp-production-smoke.invalid";
+const browserOrigin = browserPort ? `https://${host}:${browserPort}` : null;
 const observedNonces = new Set();
 const apiTestSecret = "local-production-smoke-api-secret-not-for-deployment-123456";
 const scenarioTestSecret = "local-production-smoke-scenario-secret-not-for-deployment-123456";
@@ -53,8 +57,10 @@ const isolatedNextEnv = {
   TMPDIR: process.env.TMPDIR,
   NODE_ENV: "production",
   NEXT_TELEMETRY_DISABLED: "1",
-  VERCEL_ENV: "production",
-  VERCEL_PROJECT_PRODUCTION_URL: new URL(canonicalOrigin).host,
+  VERCEL_ENV: browserOrigin ? "preview" : "production",
+  VERCEL_URL: new URL(canonicalOrigin).host,
+  VERCEL_PROJECT_PRODUCTION_URL: browserOrigin ? "tsrp-separate-production.invalid" : new URL(canonicalOrigin).host,
+  ...(browserOrigin ? { VERCEL_BRANCH_URL: new URL(browserOrigin).host } : {}),
   TSRP_API_TOKEN_SECRET: apiTestSecret,
 };
 try {
@@ -132,7 +138,7 @@ for (const stream of [server.stdout, server.stderr]) {
   stream.on("data", (chunk) => { serverOutput = `${serverOutput}${chunk}`.slice(-4000); });
 }
 
-const proxy = createHttpServer((incoming, outgoing) => {
+function forwardRequest(incoming, outgoing) {
   const isFrontendApiRequest = incoming.url === "/api/backend-token" || incoming.url?.startsWith("/api/auth/") === true;
   const isApiRequest = incoming.url?.startsWith("/api/") === true && !isFrontendApiRequest;
   const upstreamPort = isApiRequest ? apiPort : frontendPort;
@@ -141,7 +147,7 @@ const proxy = createHttpServer((incoming, outgoing) => {
     port: upstreamPort,
     path: incoming.url,
     method: incoming.method,
-    headers: { ...incoming.headers, host: `${host}:${upstreamPort}` },
+    headers: isApiRequest ? { ...incoming.headers, host: `${host}:${upstreamPort}` } : incoming.headers,
   }, (response) => {
     outgoing.writeHead(response.statusCode ?? 502, response.headers);
     response.pipe(outgoing);
@@ -151,7 +157,9 @@ const proxy = createHttpServer((incoming, outgoing) => {
     outgoing.end("The local integration upstream is unavailable.");
   });
   incoming.pipe(upstream);
-});
+}
+const proxy = createHttpServer(forwardRequest);
+let browserProxy;
 
 async function waitForProcessUrl(url, child, output, label) {
   const deadline = Date.now() + 20_000;
@@ -312,7 +320,8 @@ try {
   assert.match(privacyCopy, /<code>\/api\/snapshot_diff<\/code>/);
   assert.match(privacyCopy, /hosting provider processes API request bodies and metadata/i);
   assert.match(privacyCopy, /four scenario assumption fields are held in this tab by ticker/i);
-  assert.match(privacyCopy, /unsubmitted drafts are not sent to TSRP/i);
+  assert.match(privacyCopy, /valid edits are sent to TSRP’s scenario API after a short pause/i);
+  assert.match(privacyCopy, /In Valuation, unsubmitted drafts are not sent to TSRP/i);
   assert.match(privacyCopy, /up to eight snapshots per ticker are stored in this browser’s local storage/i);
   assert.match(privacyCopy, /automatically removes the oldest saved snapshot for that ticker/i);
   assert.match(privacyCopy, /new snapshots keep only fields needed for comparison/i);
@@ -559,9 +568,23 @@ try {
   assert.equal(rejectedTicker.status, 400, "Phone-like ticker input must be rejected before provider access.");
   assert.equal(rejectedTickerPayload.error?.code, "personal_data_not_allowed");
   assert.equal(JSON.stringify(rejectedTickerPayload).includes("14155550134"), false);
+  if (browserPort && browserOrigin) {
+    // Exercise the branch alias as a separate HTTPS origin from the generated deployment URL.
+    const key = join(productionFrontend, "browser-test-key.pem");
+    const cert = join(productionFrontend, "browser-test-cert.pem");
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+      "-subj", `/CN=${host}`, "-addext", `subjectAltName=IP:${host}`, "-keyout", key, "-out", cert], { stdio: "ignore" });
+    browserProxy = createHttpsServer({ key: await readFile(key), cert: await readFile(cert) }, forwardRequest);
+    await new Promise((resolve, reject) => {
+      browserProxy.once("error", reject);
+      browserProxy.listen(browserPort, host, resolve);
+    });
+    await verifyStudentJourney(browserOrigin);
+  }
   console.log(`Synthetic production analysis timings (local only; no provider calls): first analysis ${coldAnalysisMs.toFixed(1)} ms, repeated warm-process analysis ${warmAnalysisMs.toFixed(1)} ms.`);
   console.log("Production-mode HTTP integration passed: anonymous reviewer page and short-lived same-origin API token, ticker/section deep links, privacy disclosure, synthetic company analysis and signed valuation scenario through Next.js→ASGI, search/snapshot comparison, method rejection, and server-side personal-data rejection. Cross-origin token requests were rejected. Yahoo and SEC were mocked/unavailable; no public provider calls.");
 } finally {
+  if (browserProxy?.listening) await new Promise((resolve) => browserProxy.close(resolve));
   if (proxy.listening) await new Promise((resolve) => proxy.close(resolve));
   for (const child of [server, apiServer]) {
     if (processStartErrors.has(child)) continue;

@@ -1,0 +1,18 @@
+name: Bug report
+description: Report a reproducible defect in the web app, API or package
+labels: [bug]
+body:
+  - type: input
+    id: revision
+    attributes:
+      label: Affected revision and environment
+      placeholder: Commit or package version, Python or browser version
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Reproduction and expected behavior
+      description: Use synthetic data and redact secrets and personal information.
+    validations:
+      required: true

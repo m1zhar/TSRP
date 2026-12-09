@@ -67,8 +67,26 @@ test("Vercel Preview uses its own deployment host rather than the Production hos
   assert.equal(trustedApplicationOrigin(incoming, {
     VERCEL_ENV: "preview",
     VERCEL_PROJECT_PRODUCTION_URL: "thesrp.vercel.app",
-    VERCEL_URL: "tsrp-git-fix-origin-user.vercel.app",
-  }, true), "https://tsrp-git-fix-origin-user.vercel.app");
+    VERCEL_URL: "tsrp-deployment-team.vercel.app",
+    VERCEL_BRANCH_URL: "tsrp-git-fix-origin-team.vercel.app",
+  }, true), "https://tsrp-deployment-team.vercel.app");
+});
+
+test("Vercel Preview only selects the branch origin on its configured host", () => {
+  const deployment = "tsrp-deployment-team.vercel.app";
+  const branch = "tsrp-git-fix-origin-team.vercel.app";
+  const environment = { VERCEL_ENV: "preview", VERCEL_URL: deployment, VERCEL_BRANCH_URL: branch };
+  const incoming = (host: string, origin: string) => request("https://internal.invalid/api/backend-token", {
+    host, origin, "x-forwarded-host": branch,
+  });
+
+  assert.equal(trustedApplicationOrigin(incoming(branch, `https://${branch}`), environment, true), `https://${branch}`);
+  assert.equal(trustedApplicationOrigin(incoming(branch, `https://${deployment}`), environment, true), `https://${branch}`);
+  assert.equal(trustedApplicationOrigin(incoming(deployment, `https://${branch}`), environment, true), `https://${deployment}`);
+  assert.equal(trustedApplicationOrigin(incoming("unrelated.vercel.app", `https://${branch}`), environment, true), `https://${deployment}`);
+  assert.equal(trustedApplicationOrigin(incoming(branch, `https://${branch}`), {
+    ...environment, APP_ORIGIN: "https://review.example.test",
+  }, true), "https://review.example.test");
 });
 
 test("an explicit APP_ORIGIN remains authoritative over Vercel host fallbacks", () => {

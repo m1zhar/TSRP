@@ -505,6 +505,7 @@ async function runResearchBrowserE2E(baseUrl, jar) {
     assert.equal(scenarioRequestCount, 0, "Below-minimum discount rate must not reach the API.");
 
     await discountRate.fill("3.0");
+    await page.locator("#scenario-editor details summary").filter({ hasText: "Long-run growth" }).click();
     await terminalGrowth.fill("3.0");
     await page.getByRole("button", { name: "Calculate scenario", exact: true }).click();
     await page.locator("#scenario-validation-summary").waitFor({ state: "visible" });
@@ -860,7 +861,7 @@ try {
   assert.match(privacyHtml, /<code>\/api\/snapshot_diff<\/code>/);
   assert.match(privacyHtml, /hosting provider processes API request bodies and metadata/i);
   assert.match(privacyHtml, /four scenario assumption fields are held in this tab under an opaque account-specific namespace and ticker/i);
-  assert.match(privacyHtml, /unsubmitted drafts are not sent to TSRP/i);
+  assert.match(privacyHtml, /In Valuation, unsubmitted drafts are not sent to TSRP/i);
   assert.match(privacyHtml, /up to eight snapshots per ticker are stored in this browser’s local storage under an opaque account-specific namespace/i);
   assert.match(privacyHtml, /automatically removes the oldest saved snapshot for that ticker/i);
   assert.match(privacyHtml, /new snapshots keep only fields needed for comparison/i);

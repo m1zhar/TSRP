@@ -4,13 +4,14 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PriceChart } from "@/components/price-chart";
+import { ScenarioEditor, type ScenarioEditorProps } from "@/components/scenario-editor";
+import { StudentExpectations } from "@/components/student-expectations";
 import { ApiResponseError, requestJson } from "@/lib/api-client";
 import { shouldReloadSubmittedTicker } from "@/lib/analysis-submit";
 import { cancelPendingAnalysisForDifferentTicker, cancelRequestsOnHome, claimAutomaticAnalysisAttempt, isAnalysisTickerStillSelected, releaseAutomaticAnalysisAttempt } from "@/lib/analysis-request-lifecycle";
-import { assertAnalysisResponse } from "@/lib/analysis-response";
+import { assertAnalysisResponse, assertScenarioResponse } from "@/lib/analysis-response";
 import { analysisErrorCanRetry, analysisErrorForTicker } from "@/lib/analysis-error";
 import { dateLabel, finite, methodologyVersionLabel, money, number, pct } from "@/lib/format";
-import { freeCashFlowEvidenceNote } from "@/lib/fcf-evidence";
 import { buildResearchExport } from "@/lib/research-export";
 import { attemptResearchExport, exportFeedbackMessage, type ExportFeedbackState } from "@/lib/export-feedback";
 import { canConfirmTickerAfterSearchFailure, COMPANY_SEARCH_DISABLED_MESSAGE, containsPersonalSearchText, decideCompanySearch, PERSONAL_SEARCH_MESSAGE } from "@/lib/company-search";
@@ -19,7 +20,7 @@ import { LatestRequestGate } from "@/lib/latest-request";
 import { createServerClockAnchor, currentClockMs, isMarketDataStale, type ServerClockAnchor } from "@/lib/freshness";
 import { filterFreshMarketMovers, mergeMarketMovers, pruneExpiredMarketMovers } from "@/lib/market-movers";
 import { MARKET_LIST_LABELS, MARKET_LIST_REFRESH_INTERVAL_MS, marketListEndpoint, shouldPollMarketList, type MarketListKind } from "@/lib/market-refresh";
-import { analystEstimateLabel, analystEstimateShortLabel, analystEstimateSignal, missingBalanceSource } from "@/lib/research-signals";
+import { analystEstimateShortLabel, analystEstimateSignal, missingBalanceSource } from "@/lib/research-signals";
 import { scoreFactorEvidence } from "@/lib/score-evidence";
 import { analystAvailabilityReason, buildResearchBrief, metricAvailabilityReason, modelGrowthLabel, plainFinancialReason, SCORE_VALIDATION_NOTE, sectorResearchGuide, valuationAvailabilityReason } from "@/lib/research-brief";
 import { formatScoreWeight } from "@/lib/score-weight-format";
@@ -41,12 +42,26 @@ function scenarioBaselineValue(field: keyof Assumptions, value: number | null): 
   if (!finite(value)) return "";
   const percent = value * 100;
   const [minimum, maximum] = SCENARIO_DRAFT_LIMITS[field];
-  return percent >= minimum && percent <= maximum ? percent.toFixed(1) : "";
+  return percent >= minimum && percent <= maximum ? String(Number(percent.toFixed(8))) : "";
+}
+
+const DEMO_TICKER = "TSRP-DEMO";
+const START_SECTION: SectionName = "Expectations vs Reality";
+
+function baselineDraftFor(company: Company): DraftAssumptions {
+  const values: DraftAssumptions = {
+    starting_growth: scenarioBaselineValue("starting_growth", company.solver_status === "exact" ? company.required_growth : null),
+    fcf_margin: scenarioBaselineValue("fcf_margin", company.model_fcf_margin),
+    discount_rate: scenarioBaselineValue("discount_rate", company.discount_rate),
+    terminal_growth: scenarioBaselineValue("terminal_growth", company.terminal_growth),
+  };
+  if (scenarioDraftValidationErrors(values).discount_rate === "Must be greater than long-run growth.") values.discount_rate = "";
+  return values;
 }
 
 const HOME_RESEARCH_SECTIONS: { section: SectionName; description: string }[] = [
-  { section: "TSRP Score", description: "See the overall signal, its drivers, and data confidence." },
-  { section: "Expectations vs Reality", description: "Review reported results beside analyst estimates and model-implied growth." },
+  { section: "Expectations vs Reality", description: "Compare growth implied by the price with past sales growth." },
+  { section: "TSRP Score", description: "See what the business and its finances score on the available evidence." },
   { section: "Valuation", description: "Inspect the growth and assumptions implied by the current company value." },
   { section: "Catalysts & Risks", description: "Review data-backed supports, risks, and what to check next." },
   { section: "What Changed?", description: "Compare analyses saved in this browser." },
@@ -86,11 +101,6 @@ function sourceLine(company: Company, key: string) {
     ? ` · ${conversions.map((item) => currencyConversionLine(item, fxQuotePeriods(item))).join("; ")}`
     : "";
   return `${base}${calculationBasis}${componentDetail}${conversionDetail}`;
-}
-
-function freeCashFlowSourceKind(company: Company): string | null {
-  const value = company.sources.free_cash_flow;
-  return value && "source" in value ? value.kind : null;
 }
 
 function ResearchNavigation({ ticker, section }: { ticker: string; section: SectionName }) {
@@ -454,7 +464,7 @@ function CompanySearch({ initialTicker, loading, loadingTicker, onAnalyze }: { i
         {matches.map((match, index) => <div className="suggestion" role="option" tabIndex={-1} id={`company-option-${index}`} aria-label={`Select ${match.company}, ticker ${match.ticker}`} aria-selected={activeMatch === index} key={match.ticker} onPointerDown={(event) => event.preventDefault()} onMouseEnter={() => setActiveMatch(index)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); chooseTicker(match.ticker); } }} onClick={() => chooseTicker(match.ticker)}><span><strong>{match.company}</strong><small>{match.exchange || "Listed company"}{match.sector ? ` · ${match.sector}` : ""}</small></span><b>{match.ticker}</b></div>)}
       </div>}
     </form>
-    <p className="search-help" id="company-search-help">Type a company name and choose a match, or enter a ticker. Analysis opens on TSRP Score; public market data may be delayed.</p>
+    <p className="search-help" id="company-search-help">Type a company name and choose a match, or enter a ticker. Start with what the price implies. Public market data can be delayed.</p>
     {(formError || (currentLookup && lookup.status === "failed")) && <p className="form-error" role="alert">{formError || (!canConfirmTickerAfterSearchFailure(lookup.errorCode) ? lookup.errorCode === "rate_limited" ? lookup.errorMessage || "Company search is temporarily rate-limited. Wait before trying again." : COMPANY_SEARCH_DISABLED_MESSAGE : "Company search is temporarily unavailable. You can still enter a ticker symbol.")}</p>}
     {directTickerFallback && <button className="button button-quiet direct-ticker-fallback" type="button" onClick={() => chooseTicker(directTickerFallback)}>Analyze {directTickerFallback} as a ticker</button>}
     {currentLookup && lookup.status === "done" && query.length >= 2 && matches.length === 0 && !/^[A-Z0-9][A-Z0-9.-]{0,14}$/.test(query) && <p className="search-empty" role="status">No listed-company matches for that search.</p>}
@@ -472,6 +482,7 @@ export function ResearchWorkspace() {
   const snapshotRequestId = useRef(0);
   const analysisController = useRef<AbortController | null>(null);
   const scenarioController = useRef<AbortController | null>(null);
+  const scenarioTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const automaticAnalysisTicker = useRef<string | null>(null);
   const skipFirstScroll = useRef(true);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
@@ -502,6 +513,7 @@ export function ResearchWorkspace() {
     const id = ++requestId.current;
     scenarioRequestId.current += 1;
     scenarioController.current?.abort();
+    if (scenarioTimer.current) clearTimeout(scenarioTimer.current);
     setLoading(true);
     setLoadingTicker(ticker);
     setAnalysisError(null);
@@ -519,16 +531,7 @@ export function ResearchWorkspace() {
         if (responseClockAnchor) serverClockAnchor.current = responseClockAnchor;
         setFreshnessNow(currentClockMs(serverClockAnchor.current));
         setAnalysis(result);
-        const baselineDraft: DraftAssumptions = {
-          starting_growth: result.company.solver_status === "exact" ? scenarioBaselineValue("starting_growth", result.company.required_growth) : "",
-          fcf_margin: scenarioBaselineValue("fcf_margin", result.company.model_fcf_margin),
-          discount_rate: scenarioBaselineValue("discount_rate", result.company.discount_rate),
-          terminal_growth: scenarioBaselineValue("terminal_growth", result.company.terminal_growth),
-        };
-        for (const field of Object.keys(scenarioDraftValidationErrors(baselineDraft)) as (keyof Assumptions)[]) {
-          baselineDraft[field] = "";
-        }
-        const restoredDraft = readScenarioDraft(ticker, baselineDraft);
+        const restoredDraft = readScenarioDraft(ticker, baselineDraftFor(result.company));
         setDraft(restoredDraft.draft);
         setScenarioValidationErrors({});
         setScenarioDraftStorageAvailable(restoredDraft.storageAvailable);
@@ -552,7 +555,12 @@ export function ResearchWorkspace() {
   useEffect(() => () => {
     analysisController.current?.abort();
     scenarioController.current?.abort();
+    if (scenarioTimer.current) clearTimeout(scenarioTimer.current);
   }, []);
+
+  useEffect(() => () => {
+    if (scenarioTimer.current) clearTimeout(scenarioTimer.current);
+  }, [tickerParam, section]);
 
   useEffect(() => {
     if (!tickerParam) return;
@@ -634,13 +642,13 @@ export function ResearchWorkspace() {
       return;
     }
     pendingMoverScroll.current = true;
-    router.push(researchUrl(ticker, section), { scroll: false });
+    router.push(researchUrl(ticker, tickerParam ? section : START_SECTION), { scroll: false });
   };
 
   const beginAnalysis = useCallback((ticker: string) => {
     const normalized = ticker.trim().toUpperCase();
     setAnalysisError(null);
-    router.push(researchUrl(normalized, "TSRP Score"), { scroll: false });
+    router.push(researchUrl(normalized, START_SECTION), { scroll: false });
     // A failed same-ticker analysis leaves the URL unchanged, so the URL effect
     // cannot retry it. Re-submit must start a fresh request even without loaded data.
     const currentTicker = new URLSearchParams(window.location.search).get("ticker") ?? "";
@@ -757,32 +765,18 @@ export function ResearchWorkspace() {
     }
   };
 
-  const setScenarioField = (field: keyof Assumptions, value: string) => {
-    scenarioRequestId.current += 1;
-    scenarioController.current?.abort();
-    setScenarioLoading(false);
-    setScenario(null);
-    setScenarioError("");
-    const nextDraft = { ...draft, [field]: value };
-    setDraft(nextDraft);
-    setScenarioValidationErrors((current) => Object.keys(current).length ? scenarioDraftValidationErrors(nextDraft) : current);
-    if (company) {
-      const saved = writeScenarioDraft(company.ticker, nextDraft);
-      if (saved !== "invalid") setScenarioDraftStorageAvailable(saved === "stored");
-    }
-  };
-  const runScenario = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const calculateScenario = async (values: DraftAssumptions, focusErrors: boolean) => {
     if (!company) return;
-    const validationErrors = scenarioDraftValidationErrors(draft);
+    if (scenarioTimer.current) clearTimeout(scenarioTimer.current);
+    const validationErrors = scenarioDraftValidationErrors(values);
     if (Object.keys(validationErrors).length) {
       setScenarioValidationErrors(validationErrors);
       setScenarioError("Review the highlighted assumptions before calculating.");
-      window.requestAnimationFrame(() => document.getElementById("scenario-validation-summary")?.focus());
+      if (focusErrors) window.requestAnimationFrame(() => document.getElementById("scenario-validation-summary")?.focus());
       return;
     }
     setScenarioValidationErrors({});
-    const converted = Object.fromEntries(Object.entries(draft).map(([key, value]) => [key, value.trim() === "" ? null : Number(value) / 100])) as Assumptions;
+    const converted = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim() === "" ? null : Number(value) / 100])) as Assumptions;
     scenarioController.current?.abort();
     const controller = new AbortController();
     scenarioController.current = controller;
@@ -790,11 +784,12 @@ export function ResearchWorkspace() {
     setScenarioLoading(true); setScenarioError("");
     try {
       const contextToken = currentAnalysis?.scenario_context_token;
-      if (!contextToken) {
+      if (!contextToken && !company.is_demo) {
         setScenarioError("Secure scenario verification is not configured for this deployment. Company research remains available.");
         return;
       }
-      const result = await api<ScenarioOutput>("/api/scenario", { method: "POST", body: JSON.stringify({ ticker: company.ticker, assumptions: converted, context_token: contextToken }), signal: controller.signal });
+      const result = await api<unknown>("/api/scenario", { method: "POST", body: JSON.stringify({ ticker: company.ticker, assumptions: converted, context_token: contextToken }), signal: controller.signal });
+      assertScenarioResponse(result);
       if (id === scenarioRequestId.current) {
         setScenario(result);
       }
@@ -806,6 +801,66 @@ export function ResearchWorkspace() {
       }
     }
   };
+
+  const setScenarioField = (field: keyof Assumptions, value: string) => {
+    scenarioRequestId.current += 1;
+    scenarioController.current?.abort();
+    setScenarioLoading(false);
+    setScenario(null);
+    setScenarioError("");
+    if (scenarioTimer.current) clearTimeout(scenarioTimer.current);
+    const nextDraft = { ...draft, [field]: value };
+    setDraft(nextDraft);
+    const errors = scenarioDraftValidationErrors(nextDraft);
+    setScenarioValidationErrors((current) => (section === START_SECTION || Object.keys(current).length) ? errors : current);
+    if (section === START_SECTION && Object.keys(errors).length === 0) {
+      scenarioTimer.current = setTimeout(() => {
+        if (company && isAnalysisTickerStillSelected(window.location.search, company.ticker)
+          && sectionFromQuery(new URLSearchParams(window.location.search).get("section")) === START_SECTION) {
+          void calculateScenario(nextDraft, false);
+        }
+      }, 350);
+    }
+    if (company) {
+      const saved = writeScenarioDraft(company.ticker, nextDraft);
+      if (saved !== "invalid") setScenarioDraftStorageAvailable(saved === "stored");
+    }
+  };
+  const resetScenario = () => {
+    if (!company) return;
+    if (scenarioTimer.current) clearTimeout(scenarioTimer.current);
+    scenarioRequestId.current += 1;
+    scenarioController.current?.abort();
+    setScenarioLoading(false);
+    setScenario(null);
+    setScenarioError("");
+    setScenarioValidationErrors({});
+    const defaults = baselineDraftFor(company);
+    setDraft(defaults);
+    setScenarioDraftStorageAvailable(writeScenarioDraft(company.ticker, defaults) === "stored");
+  };
+
+  const runScenario = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void calculateScenario(draft, true);
+  };
+  const demoHref = researchUrl(DEMO_TICKER, START_SECTION);
+  const scenarioActions = { setDraftField: setScenarioField, onSubmit: runScenario, onReset: resetScenario };
+  const scenarioEditor: Omit<ScenarioEditorProps, keyof typeof scenarioActions> | null = company && currentAnalysis ? {
+    company, draft,
+    result: scenario, loading: scenarioIsLoading, error: scenarioError,
+    validationErrors: scenarioValidationErrors, storageAvailable: scenarioDraftStorageAvailable,
+    baselineActive: Object.entries(baselineDraftFor(company)).every(([key, value]) => draft[key as keyof Assumptions] === value),
+    unavailable: !company.sector_methodology_supported
+      ? "This sector requires a different cash-flow model."
+      : !hasCurrencyMethodology(company)
+        ? "TSRP has no validated valuation assumptions for this reporting currency."
+        : !company.is_demo && !(currentAnalysis.scenario_context_status === "available" && currentAnalysis.scenario_context_token)
+          ? currentAnalysis.scenario_context_status === "not_configured"
+            ? "Scenario calculation is unavailable on this deployment. You can try it with the sample company."
+            : "Refresh the analysis. The model needs a recent price, annual sales, cash and debt from comparable sources."
+          : null,
+  } : null;
 
   const brandHeader = <header className="masthead">
     <Link href="/" className="brand" aria-label="TSRP home" onClick={(event) => { event.preventDefault(); setAnalysis(null); setAnalysisError(null); router.push("/"); }}>
@@ -824,13 +879,13 @@ export function ResearchWorkspace() {
       {!tickerParam && <>
         <section className="home-research-guide" aria-labelledby="home-guide-title">
           <div className="home-guide-intro">
-            <p className="eyebrow">Inside a company analysis</p>
-            <h2 id="home-guide-title">Follow the signal back to its evidence.</h2>
-            <p>TSRP keeps reported results, market expectations, and model assumptions separate. You can see what supports the research view and what remains uncertain.</p>
+            <h2 id="home-guide-title">What does today’s stock price already assume?</h2>
+            <p>Start with growth implied by the price, compare it with past results, then test your own inputs.</p>
+            <Link href={demoHref} className="button button-secondary">Try sample company</Link>
+            <p className="sample-link-note">Fictional data for practising the workflow.</p>
           </div>
           <ol className="home-research-steps">
-            {HOME_RESEARCH_SECTIONS.map(({ section, description }, index) => <li key={section}>
-              <span className="home-guide-number tabular">{String(index + 1).padStart(2, "0")}</span>
+            {HOME_RESEARCH_SECTIONS.map(({ section, description }) => <li key={section}>
               <div><h3>{section}</h3><p>{description}</p></div>
             </li>)}
           </ol>
@@ -839,21 +894,24 @@ export function ResearchWorkspace() {
 
       {analysisIsLoading && !company && <section className="loading-state" aria-live="polite" aria-busy="true"><span className="spinner spinner-large" aria-hidden="true" /><div><strong>Researching {loadingTicker}</strong><p>Checking company identity, market data, and available financial statements.</p></div></section>}
 
-      {selectedAnalysisError && tickerParam && !company && <section className="error-state" role="alert"><span className="error-symbol" aria-hidden="true">!</span><div><h1>Research could not be completed</h1><p>{selectedAnalysisError}</p>{analysisErrorCanRetry(selectedAnalysisErrorCode) && <button className="button button-secondary" type="button" onClick={() => void loadAnalysis(tickerParam)}>Try again</button>}</div></section>}
+      {selectedAnalysisError && tickerParam && !company && <section className="error-state" role="alert"><span className="error-symbol" aria-hidden="true">!</span><div><h1>Research could not be completed</h1><p>{selectedAnalysisError}</p>{tickerParam !== DEMO_TICKER && <Link className="button button-secondary" href={demoHref}>Try sample company</Link>}{analysisErrorCanRetry(selectedAnalysisErrorCode) && <button className="button button-secondary" type="button" onClick={() => void loadAnalysis(tickerParam)}>Try again</button>}</div></section>}
       {tickerParam && !company && <ResearchNavigation ticker={tickerParam} section={section} />}
 
-      {company && currentAnalysis && <>
+      {company && currentAnalysis && scenarioEditor && <>
         <section className="company-header" aria-label={`${company.company} company information`}>
-          <div className="company-identification"><h1>{company.company}</h1><span className="ticker-pill">{company.ticker}</span></div>
+          <div className="company-identification"><h1>{company.company}</h1><span className="ticker-pill">{company.is_demo ? "Demo data" : company.ticker}</span></div>
           <div className="company-meta"><span>{company.exchange}</span><span>{company.sector}</span><span>Reporting currency {company.reporting_currency}</span></div>
-          <div className="company-header-tools"><span className={`freshness-badge ${marketDataStale ? "is-warning" : ""}`}><span className="status-dot" />{marketDataStale ? "Market data may be stale" : "Data retrieved"} · {dateLabel(company.retrieved_at, true)} UTC</span><button type="button" className="text-action" onClick={() => void loadAnalysis(company.ticker)} disabled={analysisIsLoading && loadingTicker === company.ticker} aria-label={`Refresh ${company.ticker} research data`}>{analysisIsLoading && loadingTicker === company.ticker ? "Refreshing…" : "Refresh data"}</button></div>
+          <div className="company-header-tools"><span className={`freshness-badge ${marketDataStale ? "is-warning" : ""}`}><span className="status-dot" />{company.is_demo ? "Fictional price and statements" : `${marketDataStale ? "Market data may be stale" : "Data retrieved"} · ${dateLabel(company.retrieved_at, true)} UTC`}</span><button type="button" className="text-action" onClick={() => void loadAnalysis(company.ticker)} disabled={analysisIsLoading && loadingTicker === company.ticker} aria-label={`Refresh ${company.ticker} research data`}>{analysisIsLoading && loadingTicker === company.ticker ? "Refreshing…" : "Refresh data"}</button></div>
         </section>
 
         {selectedAnalysisError && <p className="form-error refresh-error" role="alert">Refresh failed. Showing the previously loaded analysis. {selectedAnalysisError}</p>}
 
         {(marketDataStale || company.quality_flags.length > 0) && <section className="data-notes" aria-label="Data quality and limitations" aria-live="polite">
           {marketDataStale && <p className="warning-note">A usable market timestamp is missing or outside TSRP’s 48-hour freshness window. Confirm the quote before relying on it.</p>}
-          {company.quality_flags.map((flag, index) => <p className={`quality-note severity-${flag.severity}`} key={`${flag.message}-${index}`}>{flag.message}</p>)}
+          {company.quality_flags.length > 0 && <details className="student-disclosure">
+            <summary>Data quality notes ({company.quality_flags.length})</summary>
+            {company.quality_flags.map((flag, index) => <p className={`quality-note severity-${flag.severity}`} key={`${flag.message}-${index}`}>{flag.message}</p>)}
+          </details>}
         </section>}
 
         <ResearchNavigation ticker={company.ticker} section={section} />
@@ -862,8 +920,8 @@ export function ResearchWorkspace() {
           <div className="section-title-row"><div><h1 id="section-title" tabIndex={-1}>{section}</h1></div><ResearchActions key={`${company.ticker}:${section}`} company={company} scenario={scenario} copyState={copyState} onShare={openShare} /></div>
           <div className="research-view-transition" key={section}>
             {section === "TSRP Score" && <ScoreView analysis={currentAnalysis} onOpen={navigateSection} snapshotCount={snapshotCount} />}
-            {section === "Expectations vs Reality" && <ExpectationsView company={company} />}
-            {section === "Valuation" && <ValuationView company={company} draft={draft} setDraftField={setScenarioField} onSubmit={runScenario} result={scenario} loading={scenarioIsLoading} error={scenarioError} validationErrors={scenarioValidationErrors} sectorMethodologySupported={company.sector_methodology_supported} currencyMethodologySupported={hasCurrencyMethodology(company)} scenarioContextAvailable={currentAnalysis.scenario_context_status === "available" && Boolean(currentAnalysis.scenario_context_token)} scenarioContextStatus={currentAnalysis.scenario_context_status ?? (currentAnalysis.scenario_context_token ? "unavailable" : "not_configured")} scenarioDraftStorageAvailable={scenarioDraftStorageAvailable} />}
+            {section === START_SECTION && <StudentExpectations company={company} scenario={{ ...scenarioEditor, ...scenarioActions }} marketDataStale={marketDataStale} valuationReason={valuationAvailabilityReason(company)} source={(key) => sourceLine(company, key)} />}
+            {section === "Valuation" && <ValuationView company={company} scenario={{ ...scenarioEditor, ...scenarioActions }} />}
             {section === "Catalysts & Risks" && <CatalystsView company={company} />}
             {section === "What Changed?" && <ChangesView company={company} count={snapshotCount} state={snapshotState} diff={diff} message={snapshotMessage} corrupt={snapshotStoreCorrupt} onSave={saveSnapshot} onClear={clearSnapshots} />}
           </div>
@@ -924,7 +982,7 @@ function ScoreView({ analysis, onOpen, snapshotCount }: { analysis: Analysis; on
         <div className="summary-stat"><span>Historical revenue growth</span><strong className="tabular">{pct(c.historical_growth)}</strong><small>{c.historical_growth_years ? `${c.historical_growth_years.toFixed(1)} years · ${c.revenue_growth_source || "Source unavailable"}` : "Comparable annual history unavailable"}</small></div>
         <div className="summary-stat"><span>{analystEstimateShortLabel(c.analyst_estimate_period)}</span><strong className="tabular">{pct(c.consensus_growth)}</strong><small>{analystAvailabilityReason(c)}</small></div>
         <div className="summary-divider" />
-        <button className="text-action summary-link" type="button" onClick={() => onOpen("Valuation")}>Explore valuation assumptions <span aria-hidden="true">→</span></button>
+        <button className="text-action summary-link" type="button" onClick={() => onOpen(START_SECTION)}>Compare price and past growth <span aria-hidden="true">→</span></button>
       </section>
     </div>
 
@@ -952,25 +1010,6 @@ function EvidenceRow({ label, value, note, source }: { label: string; value: str
   return <div className="evidence-row"><div><span className="evidence-label">{label}</span><strong className="evidence-value tabular">{value}</strong></div><p>{note}</p><small>{source}</small></div>;
 }
 
-function ExpectationsView({ company: c }: { company: Company }) {
-  return <div className="view-stack">
-    <section className="content-panel"><div className="panel-heading"><div><h2>What is the market asking the company to deliver?</h2><p>Reported results, analyst estimates, and model-implied requirements are shown separately.</p></div></div>
-      <div className="evidence-grid three-columns">
-        <EvidenceRow label="Historical revenue growth" value={pct(c.historical_growth)} note={c.historical_growth_years ? `Annualized over approximately ${c.historical_growth_years.toFixed(1)} years, using actual reporting dates. This is backward-looking, not a forecast.` : "Comparable positive annual revenue observations are unavailable."} source={sourceLine(c, "historical_growth")} />
-        <EvidenceRow label={analystEstimateLabel(c.analyst_estimate_period)} value={pct(c.consensus_growth)} note={analystAvailabilityReason(c)} source={sourceLine(c, "analyst_growth")} />
-        <EvidenceRow label="TSRP model-required revenue growth" value={pct(c.required_growth)} note={`${solverDescription(c)} This is the annual revenue growth TSRP needs to reconcile its 10-year illustration with enterprise value. It is not a one-year analyst estimate or an observed market expectation.`} source={`TSRP calculation · ${c.reporting_currency} assumptions · ${methodologyVersionLabel(c.methodology_version)}`} />
-      </div>
-      <div className="comparison-note"><strong>Different evidence, different meanings.</strong><span>Past revenue growth, analyst estimates, and TSRP’s modeled growth requirement cover different periods. The model output also depends on illustrative cash-flow and discount assumptions, so it is not observed market consensus. These figures alone do not establish whether the company is beating or missing expectations.</span></div>
-    </section>
-    <section className="content-panel"><div className="panel-heading"><div><h2>Reported financial evidence</h2><p>Latest available annual observations. Values retain their reporting currency and period.</p></div></div>
-      <div className="evidence-grid two-columns">
-        <EvidenceRow label="Revenue" value={money(c.revenue, c.reporting_currency, true)} note={c.revenue_period ? `Latest annual period ending ${dateLabel(c.revenue_period)}.` : "Reporting period is unavailable; treat this value cautiously."} source={sourceLine(c, "revenue")} />
-        <EvidenceRow label="Free cash flow" value={money(c.free_cash_flow, c.reporting_currency, true)} note={freeCashFlowEvidenceNote(c.fcf_margin, freeCashFlowSourceKind(c), c.fcf_margin === null ? "" : pct(c.fcf_margin))} source={sourceLine(c, "free_cash_flow")} />
-      </div>
-    </section>
-  </div>;
-}
-
 function solverDescription(c: Company): string {
   if (!c.sector_methodology_supported || !hasCurrencyMethodology(c)) return valuationAvailabilityReason(c);
   if (c.solver_status === "exact" && finite(c.required_growth)) return "Growth needed by the current enterprise value under TSRP’s cash-flow and discount assumptions. A solved equation is not a forecast or proof of fair value.";
@@ -993,22 +1032,19 @@ function expectationsSummary(c: Company) {
   return "Reported history or comparable expectations are incomplete.";
 }
 
-function ValuationView({ company: c, draft, setDraftField, onSubmit, result, loading, error, validationErrors, sectorMethodologySupported, currencyMethodologySupported, scenarioContextAvailable, scenarioContextStatus, scenarioDraftStorageAvailable }: {
-  company: Company; draft: DraftAssumptions; setDraftField: (field: keyof Assumptions, value: string) => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void; result: ScenarioOutput | null; loading: boolean; error: string;
-  validationErrors: Partial<Record<keyof Assumptions, string>>;
-  sectorMethodologySupported: boolean; currencyMethodologySupported: boolean; scenarioContextAvailable: boolean;
-  scenarioContextStatus: NonNullable<Analysis["scenario_context_status"]>; scenarioDraftStorageAvailable: boolean;
-}) {
+function ValuationView({ company: c, scenario }: { company: Company; scenario: ScenarioEditorProps }) {
   const baseCurrency = c.reporting_currency;
-  const fieldLabels: [keyof Assumptions, string, string][] = [
-    ["starting_growth", "Starting revenue growth", "User assumption for the first forecast years"],
-    ["fcf_margin", "Modeled pre-debt cash-flow margin", "Estimated unlevered cash flow divided by revenue, after reinvestment and estimated tax. Scenario range: 1%–50%. The reconstructed starting margin transitions toward this level. If unavailable, your assumed margin applies throughout."],
-    ["discount_rate", "Discount rate", "Return required to discount future cash flows. Scenario range: 3%–20%, and it must exceed long-run growth."],
-    ["terminal_growth", "Long-run growth", "Assumed growth beyond the forecast period"],
-  ];
-  return <div className="view-stack">
-    <section className="content-panel"><div className="panel-heading"><div><h2>What growth does TSRP’s model need to reconcile to enterprise value?</h2><p>{!sectorMethodologySupported ? "Market and reported financial facts are shown, but TSRP withholds valuation outputs because this sector lacks a validated model." : !currencyMethodologySupported ? "Market and reported financial facts are shown, but currency-dependent valuation is unavailable because TSRP has no validated calibration for this reporting currency." : "A ten-year enterprise DCF sensitivity using estimated pre-debt operating cash flow and a disclosed financing-cost estimate. Inspect the assumptions; this is not a price target."}</p></div></div>
+  const sectorMethodologySupported = c.sector_methodology_supported;
+  const currencyMethodologySupported = hasCurrencyMethodology(c);
+  return <div className="view-stack student-workspace">
+    <ScenarioEditor {...scenario} />
+    <details className="content-panel student-panel student-disclosure valuation-details">
+      <summary>Valuation figures, cash flows and formulas</summary>
+      <p>The model estimates today’s business value from ten years of cash flows and a value for the years after that.</p>
+      <dl className="student-data-list">
+        <div><dt>Business value</dt><dd>Present value of years 1–10 cash flows + present value of cash flows after year 10.</dd></div>
+        <div><dt>Value for shareholders</dt><dd>Business value + cash − debt − identified ownership claims.</dd></div>
+      </dl>
       <div className="valuation-overview"><div><span className="eyebrow">Enterprise value</span><strong className="valuation-value tabular">{money(c.enterprise_value, baseCurrency, true)}</strong><small>{sourceLine(c, "enterprise_value")}</small></div><div><span className="eyebrow">10-year model-required growth</span><strong className="valuation-value tabular">{modelGrowthLabel(c)}</strong><small>{solverDescription(c)}</small></div><div><span className="eyebrow">Pre-debt cash-flow margin used</span><strong className="valuation-value tabular">{pct(c.model_fcf_margin)}</strong><small>{c.model_fcf_note ? plainFinancialReason(c.model_fcf_note) : sourceLine(c, "free_cash_flow")}</small></div></div>
       <div className="comparison-note"><strong>How to read this sector</strong><span>{sectorResearchGuide(c)}</span></div>
       <div className="comparison-note"><strong>{!sectorMethodologySupported ? "Valuation method unavailable for this sector." : !currencyMethodologySupported ? "Valuation calibration unavailable for this currency." : "Illustrative model limitation:"}</strong><span>{!sectorMethodologySupported || !currencyMethodologySupported ? valuationAvailabilityReason(c) : "This is not observed consensus or a forecast. Estimated pre-debt cash flow uses operating profit after estimated tax, depreciation, capital spending and working-capital cash movement. The weighted average cost of capital (WACC) estimates a blended financing cost from equity and debt proxies. Tax, reinvestment, beta and dated market inputs require judgment; terminal margins assume growth can be funded within that cash conversion. Other ownership claims and lease conventions can affect the enterprise-value approximation."}</span></div>
@@ -1028,28 +1064,7 @@ function ValuationView({ company: c, draft, setDraftField, onSubmit, result, loa
           <div className="table-scroll"><table><thead><tr><th scope="col">Discount rate</th><th scope="col">Long-run growth</th><th scope="col">Enterprise value</th></tr></thead><tbody>{c.valuation_sensitivity?.map((row) => <tr key={`${row.discount_rate}-${row.terminal_growth}`}><td>{pct(row.discount_rate)}</td><td>{pct(row.terminal_growth)}</td><td>{money(row.enterprise_value, baseCurrency, true)}</td></tr>)}</tbody></table></div>
         </>}
       </details>}
-    </section>
-    {!sectorMethodologySupported ? <section className="content-panel scenario-unavailable"><div className="panel-heading"><div><h2>Scenarios are unavailable</h2><p>The current model uses enterprise value and free cash flow, which are not a suitable framework for this sector. No scenario output is calculated.</p></div></div></section> : !currencyMethodologySupported ? <section className="content-panel scenario-unavailable"><div className="panel-heading"><div><h2>Scenarios are unavailable</h2><p>TSRP has no validated valuation calibration for this reporting currency. No scenario assumptions or outputs are presented.</p></div></div></section> : !scenarioContextAvailable ? <section className="content-panel scenario-unavailable"><div className="panel-heading"><div><h2>Scenarios are unavailable</h2><p>{scenarioContextStatus === "not_configured" ? "Secure scenario verification is not configured for this deployment." : scenarioContextStatus === "unavailable" ? "Current market or reported company facts are stale, incomplete, or not comparable. Refresh the analysis before testing a scenario." : "Scenario analysis is unavailable for this company."} Company research remains available.</p></div></div></section> : <section className="content-panel"><div className="panel-heading"><div><h2>Test your own assumptions</h2><p>Scenario values use the server-checked company facts shown in this analysis plus your assumptions. Data is not re-fetched for each scenario; outputs are illustrations, not forecasts.</p><p className="scenario-storage-note">{scenarioDraftStorageAvailable ? "Unsubmitted assumptions stay in this browser tab and are restored after refresh. They are sent to TSRP only when you calculate." : "This browser is blocking tab storage; unsubmitted assumptions may be lost if you refresh. They are sent to TSRP only when you calculate."}</p></div></div>
-      <form className="assumption-form" onSubmit={onSubmit} noValidate>
-        {fieldLabels.map(([field, label, help]) => {
-          const errorMessage = validationErrors[field];
-          const [minimum, maximum] = SCENARIO_DRAFT_LIMITS[field];
-          return <label className="assumption-field" key={field}>
-            <span>{label}</span>
-            <div className={`percent-input${errorMessage ? " input-invalid" : ""}`}><input id={`scenario-${field}`} type="number" min={minimum} max={maximum} step="0.1" value={draft[field]} onChange={(event) => setDraftField(field, event.target.value)} aria-invalid={Boolean(errorMessage)} aria-describedby={errorMessage ? `${field}-help ${field}-error` : `${field}-help`} /><b>%</b></div>
-            <small id={`${field}-help`}>{help}</small>
-            {errorMessage && <small className="field-error" id={`${field}-error`}>{errorMessage}</small>}
-          </label>;
-        })}
-        {Object.keys(validationErrors).length > 0 && <div className="form-error scenario-validation-summary" id="scenario-validation-summary" role="alert" tabIndex={-1}>
-          <strong>Correct the highlighted assumptions:</strong>
-          <ul>{fieldLabels.filter(([field]) => validationErrors[field]).map(([field, label]) => <li key={field}><a href={`#scenario-${field}`}>{label}: {validationErrors[field]}</a></li>)}</ul>
-        </div>}
-        <div className="assumption-actions"><button className="button button-primary" type="submit" disabled={loading}>{loading && <span className="spinner" aria-hidden="true" />}{loading ? "Calculating" : "Calculate scenario"}</button><span>Forecast horizon: 10 years</span></div>
-      </form>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {result && <div className="scenario-result" role="status"><div><span className="eyebrow">Scenario enterprise value</span><strong className="tabular">{money(result.enterprise_value, baseCurrency, true)}</strong><small>Calculated from the assumptions above · Not a target price</small></div><div><span className="eyebrow">Scenario equity value</span><strong className="tabular">{money(result.equity_value, baseCurrency, true)}</strong><small>{result.equity_value === null ? "Unavailable because cash or debt is missing." : "Enterprise value less reported debt and identified other ownership claims, plus cash."}</small></div></div>}
-    </section>}
+    </details>
   </div>;
 }
 
@@ -1088,9 +1103,9 @@ function deriveCatalystEvidence(c: Company) {
 function CatalystsView({ company }: { company: Company }) {
   const evidence = useMemo(() => deriveCatalystEvidence(company), [company]);
   return <div className="view-stack">
-    <div className="comparison-note"><strong>Evidence-based signals only.</strong><span>TSRP does not infer future events, probabilities, or dates. Each item below is derived from reported or provider-supplied data and includes a measurable point to revisit.</span></div>
-    <section className="content-panel"><div className="panel-heading"><div><h2>Potential supports</h2><p>Observed conditions that could strengthen the research thesis if they persist.</p></div><span className="signal-count">{evidence.positive.length}</span></div><div className="signal-list">{evidence.positive.length ? evidence.positive.map((item) => <Signal key={item.title} item={item} />) : <p className="empty-inline">No positive company-specific signal is supported by the available data.</p>}</div></section>
-    <section className="content-panel"><div className="panel-heading"><div><h2>Risks and evidence gaps</h2><p>Conditions that could weaken the thesis or reduce confidence in the analysis.</p></div><span className="signal-count">{evidence.risks.length}</span></div><div className="signal-list">{evidence.risks.length ? evidence.risks.map((item) => <Signal key={item.title} item={item} />) : <p className="empty-inline">No material risk signal was generated from these limited data points. This is not evidence that no risks exist.</p>}</div></section>
+    <div className="comparison-note"><strong>What should I check next?</strong><span>Use the checkpoint under each item when you read the next company report.</span></div>
+    <section className="content-panel"><div className="panel-heading"><div><h2>What is going well?</h2><p>Strengths visible in the available data.</p></div><span className="signal-count">{evidence.positive.length}</span></div><div className="signal-list">{evidence.positive.length ? evidence.positive.map((item) => <Signal key={item.title} item={item} />) : <p className="empty-inline">No positive company-specific signal is supported by the available data.</p>}</div></section>
+    <section className="content-panel"><div className="panel-heading"><div><h2>What could go wrong?</h2><p>Risks and facts you still need to verify.</p></div><span className="signal-count">{evidence.risks.length}</span></div><div className="signal-list">{evidence.risks.length ? evidence.risks.map((item) => <Signal key={item.title} item={item} />) : <p className="empty-inline">No material risk signal was generated from these limited data points. This is not evidence that no risks exist.</p>}</div></section>
   </div>;
 }
 
@@ -1121,7 +1136,7 @@ function ChangesView({ company, count, state, diff, message, corrupt, onSave, on
     return String(value);
   };
   return <div className="view-stack">
-    <section className="content-panel"><div className="panel-heading"><div><h2>What is different from the last saved analysis?</h2><p>Snapshots are stored only in this browser. Comparisons require the same ticker, methodology, analysis format, and reporting currency.</p></div></div>
+    <section className="content-panel"><div className="panel-heading"><div><h2>Compare with your last saved analysis</h2><p>Save a snapshot, a copy of today’s findings stored in this browser, and return after new results are available.</p></div></div>
       <div className="snapshot-toolbar"><div><strong>{count} saved {count === 1 ? "snapshot" : "snapshots"}</strong><span>Up to {MAX_SNAPSHOTS_PER_TICKER} are retained on this browser for {company.ticker}.</span></div><div className="button-pair"><button className="button button-primary" type="button" onClick={onSave} disabled={state === "loading"}>{state === "loading" ? "Comparing…" : "Save current analysis"}</button><button className="button button-quiet" type="button" onClick={onClear} disabled={state === "loading" || (count === 0 && !corrupt)}>{corrupt ? "Reset saved research" : "Remove saved research"}</button></div></div>
       {message && <p className={state === "error" ? "form-error" : "form-success"} role={state === "error" ? "alert" : "status"}>{message}</p>}
       {state === "loading" && <p className="empty-inline" role="status">Comparing compatible saved research…</p>}

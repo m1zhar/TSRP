@@ -7,7 +7,7 @@ import re
 import pandas as pd
 
 from financial_data import safe_number, statement_period
-from engine import normalize_market_currency
+from tsrp_core._engine import normalize_market_currency
 
 
 def revenue_estimate(frame, *, as_of=None):

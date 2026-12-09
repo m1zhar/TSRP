@@ -55,6 +55,7 @@ export type ApplicationOriginEnvironment = {
   APP_ORIGIN?: string;
   VERCEL_ENV?: string;
   VERCEL_URL?: string;
+  VERCEL_BRANCH_URL?: string;
   VERCEL_PROJECT_PRODUCTION_URL?: string;
 };
 
@@ -81,6 +82,11 @@ export function trustedApplicationOrigin(
   if (configuredOrigin) return trustedRequestOrigin(request, configuredOrigin, isProduction);
 
   if (environment.VERCEL_ENV === "preview") {
+    const branchOrigin = vercelOrigin(environment.VERCEL_BRANCH_URL);
+    // Vercel preserves the visited domain in Host. Only a configured branch domain can select its own origin.
+    if (branchOrigin && vercelOrigin(request.headers.get("host") ?? undefined) === branchOrigin) {
+      return branchOrigin;
+    }
     return trustedRequestOrigin(request, vercelOrigin(environment.VERCEL_URL), isProduction);
   }
 
