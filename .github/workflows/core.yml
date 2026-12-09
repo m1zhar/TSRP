@@ -141,21 +141,31 @@ jobs:
         run: |
           go install github.com/ossf/criticality_score/v2/cmd/criticality_score@v2.0.4
           "$(go env GOPATH)/bin/criticality_score" -depsdev-disable https://github.com/m1zhar/TSRP | tee -a "$GITHUB_STEP_SUMMARY"
-
-  resolve-backend:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
-        with:
-          python-version: "3.12"
-      - name: Resolve the minimal advisory fix for Soup Sieve
-        working-directory: backend
+      - name: Evaluate baseline security practices with Scorecard
+        continue-on-error: true
+        env:
+          GITHUB_AUTH_TOKEN: ${{ github.token }}
         run: |
-          python -m pip install uv==0.12.19
-          printf '\n[tool.uv]\nconstraint-dependencies = ["soupsieve>=4.0.0,<5"]\n' >> pyproject.toml
-          uv lock --upgrade-package soupsieve
-          git diff --no-color --unified=3 -- uv.lock pyproject.toml
+          cd "$RUNNER_TEMP"
+          curl -fsSLo scorecard.tar.gz 'https://github.com/ossf/scorecard/releases/download/v5.7.0/scorecard_5.7.0_linux_amd64.tar.gz'
+          echo '3b08ec0a8681806c3e744ec9210742a502c7d66f06f25523b70f7128738235d3  scorecard.tar.gz' | sha256sum -c
+          tar -xzf scorecard.tar.gz scorecard
+          ./scorecard --repo=github.com/m1zhar/TSRP --format=json --show-details > scorecard-report.json
+          jq '{score, date, repo, checks: [.checks[] | {name, score, reason}]}' scorecard-report.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Try the public GitHub dependency graph
+        run: |
+          if curl -fsSL https://github.com/m1zhar/TSRP/network/dependents -o "$RUNNER_TEMP/dependents.html"; then
+            python - <<'PY'
+          import html
+          import os
+          import pathlib
+          import re
+          page = pathlib.Path(os.environ["RUNNER_TEMP"], "dependents.html").read_text()
+          content = re.sub(r"<[^>]*>", " ", page)
+          content = " ".join(html.unescape(content).split())
+          counts = list(dict.fromkeys(re.findall(r"\b[\d,]+ (?:Repositories|Packages)\b", content)))
+          print(", ".join(counts) if counts else "Public dependent count not visible.")
+          PY
+          else
+            echo "Public GitHub dependency graph unavailable."
+          fi

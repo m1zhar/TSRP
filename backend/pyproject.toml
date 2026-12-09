@@ -10,3 +10,6 @@ dependencies = [
 
 [tool.vercel]
 entrypoint = "api.index:app"
+
+[tool.uv]
+constraint-dependencies = ["soupsieve>=4.0.0,<5"]
