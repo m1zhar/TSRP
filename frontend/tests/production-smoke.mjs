@@ -40,7 +40,8 @@ if (configuredPython) {
     : resolve(process.cwd(), configuredPython);
 }
 const publicOrigin = `http://${host}:${proxyPort}`;
-const canonicalOrigin = browserPort ? `https://${host}:${browserPort}` : "https://tsrp-production-smoke.invalid";
+const canonicalOrigin = "https://tsrp-production-smoke.invalid";
+const browserOrigin = browserPort ? `https://${host}:${browserPort}` : null;
 const observedNonces = new Set();
 const apiTestSecret = "local-production-smoke-api-secret-not-for-deployment-123456";
 const scenarioTestSecret = "local-production-smoke-scenario-secret-not-for-deployment-123456";
@@ -56,8 +57,10 @@ const isolatedNextEnv = {
   TMPDIR: process.env.TMPDIR,
   NODE_ENV: "production",
   NEXT_TELEMETRY_DISABLED: "1",
-  VERCEL_ENV: "production",
-  VERCEL_PROJECT_PRODUCTION_URL: new URL(canonicalOrigin).host,
+  VERCEL_ENV: browserOrigin ? "preview" : "production",
+  VERCEL_URL: new URL(canonicalOrigin).host,
+  VERCEL_PROJECT_PRODUCTION_URL: browserOrigin ? "tsrp-separate-production.invalid" : new URL(canonicalOrigin).host,
+  ...(browserOrigin ? { VERCEL_BRANCH_URL: new URL(browserOrigin).host } : {}),
   TSRP_API_TOKEN_SECRET: apiTestSecret,
 };
 try {
@@ -144,7 +147,7 @@ function forwardRequest(incoming, outgoing) {
     port: upstreamPort,
     path: incoming.url,
     method: incoming.method,
-    headers: { ...incoming.headers, host: `${host}:${upstreamPort}` },
+    headers: isApiRequest ? { ...incoming.headers, host: `${host}:${upstreamPort}` } : incoming.headers,
   }, (response) => {
     outgoing.writeHead(response.statusCode ?? 502, response.headers);
     response.pipe(outgoing);
@@ -565,8 +568,8 @@ try {
   assert.equal(rejectedTicker.status, 400, "Phone-like ticker input must be rejected before provider access.");
   assert.equal(rejectedTickerPayload.error?.code, "personal_data_not_allowed");
   assert.equal(JSON.stringify(rejectedTickerPayload).includes("14155550134"), false);
-  if (browserPort) {
-    // Chromium must send the real HTTPS origin that production pins for token requests.
+  if (browserPort && browserOrigin) {
+    // Exercise the branch alias as a separate HTTPS origin from the generated deployment URL.
     const key = join(productionFrontend, "browser-test-key.pem");
     const cert = join(productionFrontend, "browser-test-cert.pem");
     execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
@@ -576,7 +579,7 @@ try {
       browserProxy.once("error", reject);
       browserProxy.listen(browserPort, host, resolve);
     });
-    await verifyStudentJourney(canonicalOrigin);
+    await verifyStudentJourney(browserOrigin);
   }
   console.log(`Synthetic production analysis timings (local only; no provider calls): first analysis ${coldAnalysisMs.toFixed(1)} ms, repeated warm-process analysis ${warmAnalysisMs.toFixed(1)} ms.`);
   console.log("Production-mode HTTP integration passed: anonymous reviewer page and short-lived same-origin API token, ticker/section deep links, privacy disclosure, synthetic company analysis and signed valuation scenario through Next.js→ASGI, search/snapshot comparison, method rejection, and server-side personal-data rejection. Cross-origin token requests were rejected. Yahoo and SEC were mocked/unavailable; no public provider calls.");
