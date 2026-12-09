@@ -18,7 +18,10 @@ export async function verifyStudentJourney(origin) {
       await page.getByRole("heading", { name: "What does today’s stock price already assume?" }).waitFor();
       await page.getByText("Demo data", { exact: true }).waitFor();
       assert.match(await page.locator(".student-lead").innerText(), /model needs revenue to grow by \d/u);
-      await page.getByText("Past revenue growth", { exact: true }).first().waitFor();
+      const comparison = await page.locator(".student-comparison").innerText();
+      assert.match(comparison, /Past revenue growth/u);
+      assert.match(comparison, /Forecast years 1–5/u);
+      assert.match(comparison, /Annualized over 3\.0 years/u);
       await page.getByText(/Discount rate has the biggest effect\./u).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
 
