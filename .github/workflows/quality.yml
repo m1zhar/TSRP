@@ -79,8 +79,33 @@ jobs:
 
       - name: Audit JavaScript dependencies, including build tools
         if: ${{ !cancelled() }}
-        run: pnpm audit --audit-level=high
         working-directory: frontend
+        run: |
+          report="$RUNNER_TEMP/tsrp-pnpm-audit.json"
+          production="$RUNNER_TEMP/tsrp-pnpm-audit-production.json"
+          result=0
+          pnpm audit --json > "$report" || result=$?
+          if test "$result" -gt 1; then exit "$result"; fi
+          result=0
+          pnpm audit --prod --json > "$production" || result=$?
+          if test "$result" -gt 1; then exit "$result"; fi
+          echo "All locked dependencies"
+          jq -er '
+            if (.advisories | type) != "object" or (.metadata.vulnerabilities | type) != "object"
+            then error("Missing pnpm advisory data")
+            else ([.advisories[] | [.severity, .module_name, .patched_versions, .url] | @tsv] | unique[]),
+                 (.metadata.vulnerabilities | tojson)
+            end
+          ' "$report"
+          echo "Production dependencies"
+          jq -er '
+            if (.advisories | type) != "object" or (.metadata.vulnerabilities | type) != "object"
+            then error("Missing pnpm advisory data")
+            else ([.advisories[] | [.severity, .module_name, .patched_versions, .url] | @tsv] | unique[]),
+                 (.metadata.vulnerabilities | tojson)
+            end
+          ' "$production"
+          jq -e '(.metadata.vulnerabilities | (.high + .critical) == 0)' "$report" > /dev/null
 
       - name: Audit Python dependencies
         if: ${{ !cancelled() }}
