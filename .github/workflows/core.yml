@@ -101,7 +101,13 @@ jobs:
           GOPROXY: https://proxy.golang.org
         run: |
           go install github.com/zricethezav/gitleaks/v8@v8.30.0
-          "$(go env GOPATH)/bin/gitleaks" git --redact=100 --no-banner --log-opts=HEAD
+          result=0
+          "$(go env GOPATH)/bin/gitleaks" git --redact=100 --no-banner --log-opts=HEAD \
+            --report-format=json --report-path="$RUNNER_TEMP/gitleaks-redacted.json" || result=$?
+          if test -f "$RUNNER_TEMP/gitleaks-redacted.json"; then
+            jq -r '.[] | [.RuleID, .File, .StartLine, .Commit] | @tsv' "$RUNNER_TEMP/gitleaks-redacted.json"
+          fi
+          exit "$result"
 
   indicators:
     runs-on: ubuntu-latest
@@ -114,6 +120,11 @@ jobs:
           echo '### Public GitHub evidence' >> "$GITHUB_STEP_SUMMARY"
           curl -fsS -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/users/m1zhar | jq '{login, created_at}' | tee -a "$GITHUB_STEP_SUMMARY"
           curl -fsS -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/m1zhar/TSRP | jq '{created_at, stargazers_count, forks_count, license}' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check the package registry
+        run: |
+          status="$(curl -sS -o /dev/null -w '%{http_code}' https://pypi.org/pypi/tsrp-core/json)"
+          echo "PyPI registry response for tsrp-core: $status" | tee -a "$GITHUB_STEP_SUMMARY"
+          curl -fsS https://registry.npmjs.org/cross-spawn/7.1.1 | jq -c '{version, integrity: .dist.integrity, dependencies, engines}'
       - name: Look up a published Scorecard record
         run: |
           if curl -fsS https://api.securityscorecards.dev/projects/github.com/m1zhar/TSRP -o "$RUNNER_TEMP/scorecard.json"; then
