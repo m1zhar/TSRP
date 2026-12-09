@@ -813,3 +813,56 @@ p, h1, h2, h3 { margin-top: 0; }
   .home-research-guide { grid-template-columns: minmax(0, 1fr); gap: 18px; margin-top: 6px; padding: 22px 2px 0; }
   .home-guide-intro { max-width: 520px; justify-self: center; text-align: center; }
 }
+
+/* The first pass through a company keeps the question, evidence, and editor together. */
+.student-workspace { width: min(100%, 950px); margin-inline: auto; gap: var(--space-4); }
+.student-panel { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: clamp(16px, 4vw, 32px); text-align: left; }
+.student-panel h2 { margin: 0 0 var(--space-2); font-size: clamp(22px, 4vw, 32px); line-height: 1.18; letter-spacing: -.025em; }
+.student-panel > p { max-width: 70ch; color: var(--ink-muted); margin-bottom: var(--space-4); }
+.student-panel > .student-lead { max-width: 50ch; font-size: clamp(18px, 3vw, 23px); color: var(--ink); line-height: 1.4; font-weight: 600; }
+.student-comparison { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: var(--space-6) 0 var(--space-3); padding: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.student-comparison > div { min-width: 0; padding: var(--space-4); }
+.student-comparison > div:first-child { padding-left: 0; }
+.student-comparison > div + div { border-left: 1px solid var(--line); }
+.student-comparison dt { font-weight: 650; }
+.student-comparison dt small { display: block; margin-bottom: var(--space-1); font-size: 12px; color: var(--ink-muted); font-weight: 500; }
+.student-comparison dd { margin: 0; }
+.student-comparison dd strong { display: block; margin: var(--space-1) 0; font-size: clamp(22px, 3vw, 30px); line-height: 1.2; overflow-wrap: anywhere; }
+.student-comparison dd span, .student-note { color: var(--ink-muted); font-size: 13px; }
+.student-impact { margin: var(--space-4) 0; padding: var(--space-3) var(--space-4); background: var(--page); border-left: 2px solid var(--accent); }
+.student-impact > p { margin: 0; max-width: 72ch; }
+.student-next { margin-bottom: var(--space-3); }
+.student-disclosure { text-align: left; min-width: 0; }
+.student-panel > .student-disclosure, .student-assumptions > .student-disclosure { border-top: 1px solid var(--line); }
+.student-disclosure summary { min-height: 44px; padding-block: 10px; cursor: pointer; color: var(--ink); font-size: 14px; font-weight: 650; }
+.student-disclosure summary span { margin-left: var(--space-2); color: var(--ink-muted); font-weight: 500; }
+.student-disclosure > p { color: var(--ink-muted); font-size: 13px; margin: 0 0 var(--space-2); }
+.student-data-list { display: grid; margin: 0 0 var(--space-3); }
+.student-data-list > div { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--line); }
+.student-data-list dt { font-weight: 600; }
+.student-data-list dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--ink-muted); }
+.student-data-list dt, .student-data-list dd { font-size: 13px; }
+.student-assumptions { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); justify-items: stretch; }
+.student-assumption-grid, .student-scenario-value { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
+.student-assumptions .assumption-field { align-items: stretch; text-align: left; font-size: 14px; }
+.student-assumptions .assumption-field small { min-height: 0; font-size: 13px; }
+.student-assumptions .percent-input { min-height: 44px; }
+.student-assumptions .percent-input input { font-size: 16px; }
+.student-assumptions details .assumption-field { max-width: 36ch; margin-bottom: var(--space-2); }
+.student-assumptions .assumption-actions { justify-content: flex-start; }
+.student-assumptions .button, .student-next { min-height: 44px; }
+.student-scenario-status { margin-top: var(--space-4); }
+.student-scenario-status > p { margin-bottom: 0; color: var(--ink-muted); }
+.student-scenario-value { grid-template-columns: repeat(2, minmax(0, 1fr)); background: var(--page); border: 1px solid var(--line); text-align: left; padding: var(--space-4); margin: 0; }
+.student-scenario-value > div { min-width: 0; display: grid; justify-items: start; gap: var(--space-1); }
+.student-scenario-value strong { overflow-wrap: anywhere; font-size: 25px; line-height: 1.15; }
+.student-scenario-value small { color: var(--ink-muted); font-size: 13px; }
+.student-panel.valuation-details > summary { padding-top: 0; }
+.home-guide-intro > .sample-link-note { margin: var(--space-2) 0 0; font-size: 12px; }
+
+@media (max-width: 680px) {
+  .student-comparison, .student-assumption-grid, .student-scenario-value { grid-template-columns: minmax(0, 1fr); }
+  .student-comparison > div { padding: var(--space-3) 0; }
+  .student-comparison > div + div { border-left: 0; border-top: 1px solid var(--line); }
+  .student-data-list > div { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+}

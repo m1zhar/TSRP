@@ -57,7 +57,7 @@ def _finite_or_none(value: Any) -> float | None:
     return number if math.isfinite(number) and abs(number) <= 10 else None
 
 
-def _basis_from_company(company: Any) -> dict[str, Any] | None:
+def scenario_basis_from_company(company: Any) -> dict[str, Any] | None:
     if not isinstance(company, dict):
         return None
     revenue_source = _source_meta(company, "revenue")
@@ -91,7 +91,7 @@ def _basis_from_company(company: Any) -> dict[str, Any] | None:
 def issue_scenario_context(company: Any) -> str | None:
     """Sign analysis facts without exposing the signing key to the browser."""
     secret = _secret()
-    basis = _basis_from_company(company)
+    basis = scenario_basis_from_company(company)
     if secret is None or basis is None:
         return None
     try:

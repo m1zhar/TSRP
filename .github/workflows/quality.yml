@@ -73,9 +73,15 @@ jobs:
         env:
           NEXT_TELEMETRY_DISABLED: "1"
 
-      - name: Smoke-test rendered production routes
+      - name: Install Chromium for research journey tests
+        run: pnpm exec playwright install --with-deps chromium
+        working-directory: frontend
+
+      - name: Smoke-test rendered production routes and research journey
         run: pnpm test:production-smoke
         working-directory: frontend
+        env:
+          TSRP_STUDENT_BROWSER_TEST: "1"
 
       - name: Audit JavaScript dependencies, including build tools
         if: ${{ !cancelled() }}

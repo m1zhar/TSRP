@@ -1,3 +1,5 @@
+export type AssumptionImpact = { field: "starting_growth" | "fcf_margin" | "discount_rate"; change: number };
+
 export type ScoreComponent = {
   key: string;
   label: string;
@@ -29,6 +31,7 @@ export type ValuationBasis = {
 
 export type Company = {
   ticker: string;
+  is_demo?: boolean;
   company: string;
   exchange: string;
   quote_type: string;
@@ -55,6 +58,7 @@ export type Company = {
   unlevered_fcf_margin?: number | null;
   valuation_basis?: ValuationBasis;
   valuation_projection?: { enterprise_value: number; annual_cash_flows: { year: number; revenue_growth: number; revenue: number; cash_flow_margin: number; cash_flow: number; present_value: number }[]; terminal_value: number; terminal_present_value: number; terminal_value_share: number } | null;
+  assumption_impact?: AssumptionImpact[];
   valuation_sensitivity?: { discount_rate: number; terminal_growth: number; enterprise_value: number | null }[];
   model_fcf_margin: number | null;
   model_fcf_note: string | null;
@@ -112,7 +116,7 @@ export type Company = {
   methodology_version: string;
   assumptions: Assumptions;
   user_assumptions: Assumptions | null;
-  scenario: { enterprise_value: number | null; equity_value: number | null; inputs: Assumptions; kind: string } | null;
+  scenario: { enterprise_value: number | null; equity_value: number | null; inputs: Assumptions; kind: string; assumption_impact?: AssumptionImpact[] } | null;
 };
 
 export type Assumptions = {

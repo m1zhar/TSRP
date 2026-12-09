@@ -65,6 +65,7 @@ from financial_data import (
 from tsrp_core._methodology import get_sector_model, has_sector_calibration, normalize_sector_label
 from provider_utils import get_revenue_estimates, get_ticker_fast_info, get_ticker_info, provider_ticker_matches
 from expectations import revenue_estimate
+from demo_data import DEMO_DISCOUNT_RATE, DEMO_SOURCE, DEMO_TICKER, example_company_data
 from market_quote import resolve_market_cap
 from tsrp_core._valuation_basis import capital_cost, operating_cash_flow
 
@@ -1625,6 +1626,9 @@ def _sec_total_debt_record(facts, currencies):
 
 def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
     ticker_symbol = validate_ticker(symbol)
+    if ticker_symbol == DEMO_TICKER:
+        now = datetime.now(timezone.utc)
+        return _analyze_company_data(ticker_symbol, assumptions, example_company_data(now), (), (), demo_now=now)
     _require_yahoo_access()
     instrument = yf.Ticker(ticker_symbol, session=_YAHOO_SESSION)
     provider_failures: list[str] = []
@@ -1638,11 +1642,17 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
         "estimates": lambda: get_revenue_estimates(instrument),
         "sec": lambda: _sec_facts(ticker_symbol, "N/A", "N/A"),
     }, timeout_seconds=20, failures=provider_failures)
+    return _analyze_company_data(ticker_symbol, assumptions, provider_data, provider_timeouts, provider_failures)
+
+
+def _analyze_company_data(ticker_symbol, assumptions, provider_data, provider_timeouts, provider_failures, *, demo_now=None):
+    is_demo = demo_now is not None
+    provider_name = DEMO_SOURCE if is_demo else "Yahoo Finance"
     raw_info = provider_data.get("info")
     if "info" in provider_timeouts or raw_info is None:
         raise ResearchError("provider_unavailable", "Company data is temporarily unavailable. Please retry shortly.", 503)
     info = raw_info
-    analysis_now = datetime.now(timezone.utc)
+    analysis_now = demo_now or datetime.now(timezone.utc)
     if not provider_ticker_matches(ticker_symbol, info.get("symbol")):
         raise ResearchError(
             "entity_mismatch",
@@ -1918,7 +1928,7 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
         return converted, record
 
     revenue, revenue_record = choose_sec_or_yahoo(sec_revenue_record, yahoo_revenue, yahoo_revenue_period, "revenue")
-    revenue_source = "SEC EDGAR" if revenue_record else ("Yahoo Finance" if yahoo_revenue is not None else None)
+    revenue_source = "SEC EDGAR" if revenue_record else (provider_name if yahoo_revenue is not None else None)
     revenue_period = str(revenue_record.get("period")) if revenue_record else yahoo_revenue_period
     net_income, net_income_record = choose_sec_or_yahoo(sec_net_income, yahoo_net_income, yahoo_net_income_period, "net income")
     common_income, common_income_record = choose_sec_or_yahoo(sec_common_income, yahoo_common_income, yahoo_common_income_period, "earnings available to common shareholders")
@@ -1945,7 +1955,7 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
     elif yahoo_fcf is not None and yahoo_fcf_period == revenue_period:
         free_cash_flow = yahoo_fcf
         fcf_method = yahoo_fcf_method
-        fcf_source = "Yahoo Finance"
+        fcf_source = provider_name
         fcf_period = yahoo_fcf_period
     else:
         free_cash_flow = None
@@ -2037,7 +2047,7 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
         history_source = "SEC EDGAR"
     elif len(yahoo_growth_series) >= 2:
         history_observations = yahoo_growth_series
-        history_source = "Yahoo Finance"
+        history_source = provider_name
     elif sec_growth_series:
         history_observations = sec_growth_series
         history_source = "SEC EDGAR"
@@ -2059,6 +2069,15 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
         market_cap_reporting if not stale else None, _first_number(info, "beta"),
         reporting_currency, str(raw_reporting_currency or "").upper(), analysis_now,
     )
+    if is_demo:
+        valuation_basis["cash_flow"]["source"] = DEMO_SOURCE
+        valuation_basis["capital_cost"].update(
+            value=DEMO_DISCOUNT_RATE, cost_of_equity=None, cost_of_debt=None,
+            equity_weight=None, debt_weight=None, beta=None, source=DEMO_SOURCE,
+            reason="The demo uses a 10% discount rate as a teaching assumption.",
+            reference={"date": analysis_now.date().isoformat(), "currency": "USD", "risk_free": 0.0,
+                       "equity_risk_premium": 0.0, "source": DEMO_SOURCE, "url": ""},
+        )
     unlevered_cash_flow = valuation_basis["cash_flow"]["value"]
     unlevered_fcf_margin = _period_ratio(unlevered_cash_flow, revenue_period, revenue, revenue_period)
     model_fcf_margin = unlevered_fcf_margin if unlevered_fcf_margin is not None and 0 < unlevered_fcf_margin <= .5 else None
@@ -2123,6 +2142,7 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
 
     valuation_projection = None
     sensitivity = []
+    impact = []
     if solver_status == "exact":
         valuation_projection = discounted_cash_flow(
             revenue, required_growth, selected_margin, discount_rate, terminal_growth,
@@ -2132,6 +2152,12 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
             revenue, required_growth, selected_margin, discount_rate, terminal_growth,
             start_margin=unlevered_fcf_margin,
         )
+
+        if valuation_projection is not None:
+            impact = _assumption_impact(revenue, {
+                "starting_growth": required_growth, "fcf_margin": selected_margin,
+                "discount_rate": discount_rate, "terminal_growth": terminal_growth,
+            }, valuation_projection["enterprise_value"], unlevered_fcf_margin)
 
     estimate_detail = revenue_estimate(estimate_frame, as_of=analysis_now.date())
     consensus_growth, consensus_label = estimate_detail["growth"], estimate_detail["label"]
@@ -2163,7 +2189,7 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
         flags.append(_flag("The available price, revenue, and cash-flow evidence does not support a growth solve.", "high"))
     if estimated_wacc is None:
         flags.append(_flag(valuation_basis["capital_cost"]["reason"], "medium"))
-    else:
+    elif not is_demo:
         flags.append(_flag("Valuation uses a dated capital-market reference, provider beta, effective tax and a historical borrowing-cost proxy, not live WACC. Inspect and stress the assumptions.", "medium"))
     if free_cash_flow is None:
         flags.append(_flag("Period-aligned free cash flow is unavailable."))
@@ -2201,7 +2227,7 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
         flags.append(_flag("The reporting currency or quote subunit is not supported for the DCF; currency-dependent valuation is unavailable.", "high"))
     if stale:
         flags.append(_flag("The market quote is stale or has no verified timestamp; price-based valuation is unavailable.", "high"))
-    if sec_state["kind"] != "available":
+    if not is_demo and sec_state["kind"] != "available":
         flags.append(_flag("SEC company facts are unavailable. Yahoo Finance data remains separately identified."))
     if not yahoo_statement_currency_identified:
         message = (
@@ -2289,7 +2315,7 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
     if debt_record:
         debt_provenance = fact_provenance(debt_record, None, debt_period)
     elif debt is not None:
-        debt_provenance = provenance("Yahoo Finance", debt_period, reporting_currency, yahoo_debt_kind)
+        debt_provenance = provenance(provider_name, debt_period, reporting_currency, yahoo_debt_kind)
         if yahoo_debt_components:
             debt_provenance["components"] = [{
                 "value": value,
@@ -2297,7 +2323,7 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
                 "source_unit": reporting_currency,
                 "filing_date": None,
                 "filing_form": None,
-                "taxonomy": "Yahoo Finance statement",
+                "taxonomy": f"{provider_name} statement",
                 "tag": label,
             } for label, value in yahoo_debt_components]
     else:
@@ -2329,7 +2355,7 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
         market_steps = conversion_steps(market_cap_currency, reporting_currency, market_cap_conversion)
         market_uses_fx = any(step.get("pairs") for step in market_steps)
         market_uses_unit_scale = any(step.get("period") == "Fixed quote-subunit conversion" for step in market_steps)
-        market_source_parts = ["Yahoo Finance"]
+        market_source_parts = [provider_name]
         if market_uses_fx:
             market_source_parts.append("TSRP FX conversion")
         if market_uses_unit_scale:
@@ -2341,7 +2367,7 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
         market_cap_reporting_source["conversions"] = market_steps
     else:
         market_cap_reporting_source = provenance(
-            "Yahoo Finance" if market_cap_reporting is not None else None,
+            provider_name if market_cap_reporting is not None else None,
             market_at,
             reporting_currency,
             "market capitalization in listing quote currency" if market_cap_reporting is not None else (
@@ -2369,7 +2395,7 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
         reporting_currency,
         "current common-equity market capitalization / annual earnings available to common shareholders; not a trailing-twelve-month P/E",
     )
-    pe_source["earnings_basis"] = fact_provenance(common_income_record, "Yahoo Finance" if common_income is not None else None, common_income_period)
+    pe_source["earnings_basis"] = fact_provenance(common_income_record, provider_name if common_income is not None else None, common_income_period)
     pe_source["earnings_basis"]["value"] = common_income
 
     fx_history_used = any(
@@ -2423,32 +2449,32 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
         )
 
     sources = {
-        "share_price": provenance("Yahoo Finance", _quote_timestamp(info, fast_info, history, analysis_now), trading_currency, "market data"),
-        "market_cap": {**provenance("Yahoo Finance" if market_cap is not None else None, market_at, market_cap_currency, market_cap_detail["kind"]), "original_value": market_cap_detail["raw_value"], "original_currency": market_cap_detail["raw_currency"]},
+        "share_price": provenance(provider_name, _quote_timestamp(info, fast_info, history, analysis_now), trading_currency, "market data"),
+        "market_cap": {**provenance(provider_name if market_cap is not None else None, market_at, market_cap_currency, market_cap_detail["kind"]), "original_value": market_cap_detail["raw_value"], "original_currency": market_cap_detail["raw_currency"]},
         "market_cap_reporting": market_cap_reporting_source,
         "enterprise_value": provenance("TSRP calculation" if enterprise_value is not None else None, enterprise_value_period, reporting_currency, "market capitalization + same-date debt + identified book-value non-controlling/preferred interests − cash; additional claims may be unreported. Identified: " + (", ".join(other_claims_observed) or "no separate additional claim rows") if sector_methodology_supported else "unavailable: no validated TSRP sector valuation method"),
         "ev_sales": ev_sales_source,
         "ev_ebitda": ev_ebitda_source,
         "pe": pe_source,
         "valuation_assumptions": provenance(
-            "TSRP estimated WACC / NYU Stern January 2026 reference" if estimated_wacc is not None and valuation_calibration_supported else None,
+            (DEMO_SOURCE if is_demo else "TSRP estimated WACC / NYU Stern January 2026 reference") if estimated_wacc is not None and valuation_calibration_supported else None,
             valuation_basis["capital_cost"]["reference"]["date"], reporting_currency if valuation_calibration_supported else "N/A",
             valuation_basis["capital_cost"]["reason"],
         ),
-        "unlevered_cash_flow": provenance("TSRP calculation / Yahoo Finance annual statements" if unlevered_cash_flow is not None else None, revenue_period, reporting_currency, model_fcf_note),
+        "unlevered_cash_flow": provenance(f"TSRP calculation / {provider_name} annual statements" if unlevered_cash_flow is not None else None, revenue_period, reporting_currency, model_fcf_note),
         "revenue": fact_provenance(revenue_record, revenue_source, revenue_period),
-        "net_income": fact_provenance(net_income_record, "Yahoo Finance" if net_income is not None else None, net_income_period),
+        "net_income": fact_provenance(net_income_record, provider_name if net_income is not None else None, net_income_period),
         "free_cash_flow": fcf_provenance,
         "historical_growth": provenance(history_source, f"{history_start} to {history_end}" if history_start and history_end else None, reporting_currency, "calculated from dated annual reported revenue"),
-        "analyst_growth": provenance("Yahoo Finance analyst estimates" if consensus_growth is not None else None, estimate_detail["end_date"] or consensus_label, estimate_detail["currency"] or "N/A", "consensus estimate; fiscal end date and estimate currency are not inferred from the company's latest accounts"),
-        "cash": fact_provenance(cash_record, "Yahoo Finance" if cash is not None else None, cash_period),
+        "analyst_growth": provenance(f"{provider_name} analyst estimates" if consensus_growth is not None else None, estimate_detail["end_date"] or consensus_label, estimate_detail["currency"] or "N/A", "consensus estimate; fiscal end date and estimate currency are not inferred from the company's latest accounts"),
+        "cash": fact_provenance(cash_record, provider_name if cash is not None else None, cash_period),
         "debt": debt_provenance,
-        "equity": fact_provenance(equity_record, "Yahoo Finance" if equity is not None else None, equity_period),
-        "gross_margin": provenance("Yahoo Finance annual income statement" if gross_margin is not None else None, yahoo_gross_period, reporting_currency, "calculated from same-period gross profit / revenue"),
-        "operating_margin": provenance("Yahoo Finance annual income statement" if operating_margin is not None else None, yahoo_operating_period, reporting_currency, "calculated from same-period operating income / revenue"),
+        "equity": fact_provenance(equity_record, provider_name if equity is not None else None, equity_period),
+        "gross_margin": provenance(f"{provider_name} annual income statement" if gross_margin is not None else None, yahoo_gross_period, reporting_currency, "calculated from same-period gross profit / revenue"),
+        "operating_margin": provenance(f"{provider_name} annual income statement" if operating_margin is not None else None, yahoo_operating_period, reporting_currency, "calculated from same-period operating income / revenue"),
         "profit_margin": provenance("Period-aligned net income / revenue" if profit_margin is not None else None, revenue_period, reporting_currency, "calculated"),
         "free_cash_flow_margin": provenance("Period-aligned free cash flow / revenue" if fcf_margin is not None else None, fcf_period, reporting_currency, "calculated"),
-        "return_on_equity": provenance("SEC EDGAR" if roe is not None and net_income_record and equity_record else "Yahoo Finance" if roe is not None else None, net_income_period, reporting_currency, "parent-company net income / average positive beginning and ending parent equity; excludes non-controlling interests, includes preferred equity; not return on common equity"),
+        "return_on_equity": provenance("SEC EDGAR" if roe is not None and net_income_record and equity_record else provider_name if roe is not None else None, net_income_period, reporting_currency, "parent-company net income / average positive beginning and ending parent equity; excludes non-controlling interests, includes preferred equity; not return on common equity"),
         "debt_to_assets": provenance("Period-aligned balance-sheet values" if debt_to_assets is not None else None, debt_period, reporting_currency, "calculated"),
         "fx": {
             "source": " + ".join(fx_source_parts) if fx_source_parts else "FX conversion unavailable" if fx_conversion_unavailable else "No conversion required",
@@ -2491,13 +2517,14 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
         "valuation_basis": valuation_basis,
         "valuation_projection": valuation_projection,
         "valuation_sensitivity": sensitivity,
+        "assumption_impact": impact,
         "model_fcf_margin": selected_margin,
         "model_fcf_note": model_fcf_note,
         "model_fcf_refused": model_fcf_refused and assumptions is None,
         "discount_rate": discount_rate if valuation_calibration_supported else None,
         "terminal_growth": terminal_growth if valuation_calibration_supported else None,
-        "risk_free": valuation_basis["capital_cost"]["reference"]["risk_free"] if estimated_wacc is not None and valuation_calibration_supported else None,
-        "equity_risk_premium": valuation_basis["capital_cost"]["reference"]["equity_risk_premium"] if estimated_wacc is not None and valuation_calibration_supported else None,
+        "risk_free": valuation_basis["capital_cost"]["reference"]["risk_free"] if not is_demo and estimated_wacc is not None and valuation_calibration_supported else None,
+        "equity_risk_premium": valuation_basis["capital_cost"]["reference"]["equity_risk_premium"] if not is_demo and estimated_wacc is not None and valuation_calibration_supported else None,
         "sector_spread": None,
         "rate_currency": rates["currency"] if valuation_calibration_supported else "N/A",
         "currency_methodology_supported": currency_supported,
@@ -2575,19 +2602,45 @@ def analyze_company(symbol: Any, assumptions: dict | None = None) -> dict:
             "inputs": assumptions,
             "kind": "user scenario, not a forecast or target price",
         }
+    if is_demo:
+        display["is_demo"] = True
+        display["freshness"] = "Example dates and prices are synthetic."
     display["snapshot_proof"] = _issue_snapshot_proof(display)
     return {"company": display, "price_history": chart}
+
+
+_SCENARIO_BOUNDS = {
+    "starting_growth": (-0.10, 0.40),
+    "fcf_margin": (0.01, 0.50),
+    "discount_rate": (0.03, 0.20),
+    "terminal_growth": (0.0, 0.06),
+}
+
+
+def _assumption_impact(revenue, assumptions, base_value, starting_margin):
+    """Call the same Core DCF with one input one percentage point higher."""
+    points = []
+    for field in ("starting_growth", "fcf_margin", "discount_rate"):
+        trial = {**assumptions, field: assumptions[field] + 0.01}
+        try:
+            values = validate_assumptions(trial)
+        except ResearchError:
+            continue
+        result = discounted_cash_flow(
+            revenue, values["starting_growth"], values["fcf_margin"],
+            values["discount_rate"], values["terminal_growth"], start_margin=starting_margin,
+        )
+        if result is not None:
+            impact = finite(result["enterprise_value"] - base_value)
+            if impact is not None:
+                points.append({"field": field, "change": impact})
+    return sorted(points, key=lambda item: abs(item["change"]), reverse=True)
 
 
 def validate_assumptions(payload: Any) -> dict:
     if not isinstance(payload, dict):
         raise ResearchError("invalid_assumptions", "Provide all four valuation assumptions.")
-    bounds = {
-        "starting_growth": (-0.10, 0.40),
-        "fcf_margin": (0.01, 0.50),
-        "discount_rate": (0.03, 0.20),
-        "terminal_growth": (0.0, 0.06),
-    }
+    bounds = _SCENARIO_BOUNDS
     if payload.keys() != bounds.keys():
         raise ResearchError("invalid_assumptions", "Provide exactly the four supported valuation assumptions.")
     values = {}
@@ -2712,6 +2765,9 @@ def analyze_scenario(symbol: Any, assumptions: Any, basis: Any) -> dict:
         raise ResearchError("scenario_unavailable", "These assumptions do not produce a supported scenario value.", 422)
     return {
         **scenario,
+        "assumption_impact": _assumption_impact(
+            current["revenue"], values, scenario["enterprise_value"], current["starting_fcf_margin"],
+        ),
         "inputs": values,
         "kind": "user scenario using the source facts currently shown; not a forecast or target price",
     }

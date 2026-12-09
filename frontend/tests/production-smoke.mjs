@@ -9,6 +9,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep 
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { verifyStudentJourney } from "./student-journey.mjs";
 import { assertAnalysisResponse } from "../lib/analysis-response.ts";
 
 const host = "127.0.0.1";
@@ -312,7 +313,8 @@ try {
   assert.match(privacyCopy, /<code>\/api\/snapshot_diff<\/code>/);
   assert.match(privacyCopy, /hosting provider processes API request bodies and metadata/i);
   assert.match(privacyCopy, /four scenario assumption fields are held in this tab by ticker/i);
-  assert.match(privacyCopy, /unsubmitted drafts are not sent to TSRP/i);
+  assert.match(privacyCopy, /valid edits are sent to TSRP’s scenario API after a short pause/i);
+  assert.match(privacyCopy, /In Valuation, unsubmitted drafts are not sent to TSRP/i);
   assert.match(privacyCopy, /up to eight snapshots per ticker are stored in this browser’s local storage/i);
   assert.match(privacyCopy, /automatically removes the oldest saved snapshot for that ticker/i);
   assert.match(privacyCopy, /new snapshots keep only fields needed for comparison/i);
@@ -559,6 +561,7 @@ try {
   assert.equal(rejectedTicker.status, 400, "Phone-like ticker input must be rejected before provider access.");
   assert.equal(rejectedTickerPayload.error?.code, "personal_data_not_allowed");
   assert.equal(JSON.stringify(rejectedTickerPayload).includes("14155550134"), false);
+  if (process.env.TSRP_STUDENT_BROWSER_TEST === "1") await verifyStudentJourney(publicOrigin);
   console.log(`Synthetic production analysis timings (local only; no provider calls): first analysis ${coldAnalysisMs.toFixed(1)} ms, repeated warm-process analysis ${warmAnalysisMs.toFixed(1)} ms.`);
   console.log("Production-mode HTTP integration passed: anonymous reviewer page and short-lived same-origin API token, ticker/section deep links, privacy disclosure, synthetic company analysis and signed valuation scenario through Next.js→ASGI, search/snapshot comparison, method rejection, and server-side personal-data rejection. Cross-origin token requests were rejected. Yahoo and SEC were mocked/unavailable; no public provider calls.");
 } finally {
