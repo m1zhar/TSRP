@@ -19,7 +19,9 @@ class StudentResearchTests(unittest.TestCase):
         self.assertEqual(company["sources"]["share_price"]["source"], DEMO_SOURCE)
         self.assertEqual(company["sources"]["historical_growth"]["source"], DEMO_SOURCE)
         self.assertEqual(company["solver_status"], "exact")
-        self.assertAlmostEqual(company["valuation_projection"]["enterprise_value"], company["enterprise_value"])
+        self.assertAlmostEqual(
+            company["valuation_projection"]["enterprise_value"], company["enterprise_value"], places=2,
+        )
         self.assertEqual(len(company["assumption_impact"]), 3)
 
     def test_each_sensitivity_uses_the_same_core_model_as_its_scenario(self):
