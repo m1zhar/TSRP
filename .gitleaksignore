@@ -1,0 +1,3 @@
+# Synthetic scenario-signing value injected only by an API unit test.
+# Limit the exception to the one reviewed historical match.
+0e938d500eb90619898c575a80ca911bd8432963:tests/test_api_routes.py:generic-api-key:255

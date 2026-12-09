@@ -6,3 +6,4 @@
 - Document and test valuation, scenarios, fundamental scoring, period alignment and explicit currency conversion.
 - Add executable research notebooks, a CSV integration example, reproducibility checks and maintainer guides.
 - Add dedicated core checks and secret scanning. Prepare an MIT licence and a trusted publishing procedure for owner review.
+- Update the pinned cross-spawn build dependency to 7.1.1, addressing three security advisories. Scope the history scanner exception to one verified synthetic test fixture.
