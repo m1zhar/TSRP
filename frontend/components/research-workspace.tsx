@@ -765,6 +765,43 @@ export function ResearchWorkspace() {
     }
   };
 
+  const calculateScenario = async (values: DraftAssumptions, focusErrors: boolean) => {
+    if (!company) return;
+    if (scenarioTimer.current) clearTimeout(scenarioTimer.current);
+    const validationErrors = scenarioDraftValidationErrors(values);
+    if (Object.keys(validationErrors).length) {
+      setScenarioValidationErrors(validationErrors);
+      setScenarioError("Review the highlighted assumptions before calculating.");
+      if (focusErrors) window.requestAnimationFrame(() => document.getElementById("scenario-validation-summary")?.focus());
+      return;
+    }
+    setScenarioValidationErrors({});
+    const converted = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim() === "" ? null : Number(value) / 100])) as Assumptions;
+    scenarioController.current?.abort();
+    const controller = new AbortController();
+    scenarioController.current = controller;
+    const id = ++scenarioRequestId.current;
+    setScenarioLoading(true); setScenarioError("");
+    try {
+      const contextToken = currentAnalysis?.scenario_context_token;
+      if (!contextToken && !company.is_demo) {
+        setScenarioError("Secure scenario verification is not configured for this deployment. Company research remains available.");
+        return;
+      }
+      const result = await api<unknown>("/api/scenario", { method: "POST", body: JSON.stringify({ ticker: company.ticker, assumptions: converted, context_token: contextToken }), signal: controller.signal });
+      assertScenarioResponse(result);
+      if (id === scenarioRequestId.current) {
+        setScenario(result);
+      }
+    } catch (reason) { if (id === scenarioRequestId.current && !controller.signal.aborted) setScenarioError(reason instanceof Error ? reason.message : "Scenario calculation is temporarily unavailable."); }
+    finally {
+      if (id === scenarioRequestId.current) {
+        scenarioController.current = null;
+        setScenarioLoading(false);
+      }
+    }
+  };
+
   const setScenarioField = (field: keyof Assumptions, value: string) => {
     scenarioRequestId.current += 1;
     scenarioController.current?.abort();
@@ -803,50 +840,14 @@ export function ResearchWorkspace() {
     setScenarioDraftStorageAvailable(writeScenarioDraft(company.ticker, defaults) === "stored");
   };
 
-  const calculateScenario = async (values: DraftAssumptions, focusErrors: boolean) => {
-    if (!company) return;
-    if (scenarioTimer.current) clearTimeout(scenarioTimer.current);
-    const validationErrors = scenarioDraftValidationErrors(values);
-    if (Object.keys(validationErrors).length) {
-      setScenarioValidationErrors(validationErrors);
-      setScenarioError("Review the highlighted assumptions before calculating.");
-      if (focusErrors) window.requestAnimationFrame(() => document.getElementById("scenario-validation-summary")?.focus());
-      return;
-    }
-    setScenarioValidationErrors({});
-    const converted = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim() === "" ? null : Number(value) / 100])) as Assumptions;
-    scenarioController.current?.abort();
-    const controller = new AbortController();
-    scenarioController.current = controller;
-    const id = ++scenarioRequestId.current;
-    setScenarioLoading(true); setScenarioError("");
-    try {
-      const contextToken = currentAnalysis?.scenario_context_token;
-      if (!contextToken && !company.is_demo) {
-        setScenarioError("Secure scenario verification is not configured for this deployment. Company research remains available.");
-        return;
-      }
-      const result = await api<unknown>("/api/scenario", { method: "POST", body: JSON.stringify({ ticker: company.ticker, assumptions: converted, context_token: contextToken }), signal: controller.signal });
-      assertScenarioResponse(result);
-      if (id === scenarioRequestId.current) {
-        setScenario(result);
-      }
-    } catch (reason) { if (id === scenarioRequestId.current && !controller.signal.aborted) setScenarioError(reason instanceof Error ? reason.message : "Scenario calculation is temporarily unavailable."); }
-    finally {
-      if (id === scenarioRequestId.current) {
-        scenarioController.current = null;
-        setScenarioLoading(false);
-      }
-    }
-  };
-
   const runScenario = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     void calculateScenario(draft, true);
   };
   const demoHref = researchUrl(DEMO_TICKER, START_SECTION);
-  const scenarioEditor: ScenarioEditorProps | null = company && currentAnalysis ? {
-    company, draft, setDraftField: setScenarioField, onSubmit: runScenario, onReset: resetScenario,
+  const scenarioActions = { setDraftField: setScenarioField, onSubmit: runScenario, onReset: resetScenario };
+  const scenarioEditor: Omit<ScenarioEditorProps, keyof typeof scenarioActions> | null = company && currentAnalysis ? {
+    company, draft,
     result: scenario, loading: scenarioIsLoading, error: scenarioError,
     validationErrors: scenarioValidationErrors, storageAvailable: scenarioDraftStorageAvailable,
     baselineActive: Object.entries(baselineDraftFor(company)).every(([key, value]) => draft[key as keyof Assumptions] === value),
@@ -919,8 +920,8 @@ export function ResearchWorkspace() {
           <div className="section-title-row"><div><h1 id="section-title" tabIndex={-1}>{section}</h1></div><ResearchActions key={`${company.ticker}:${section}`} company={company} scenario={scenario} copyState={copyState} onShare={openShare} /></div>
           <div className="research-view-transition" key={section}>
             {section === "TSRP Score" && <ScoreView analysis={currentAnalysis} onOpen={navigateSection} snapshotCount={snapshotCount} />}
-            {section === START_SECTION && <StudentExpectations company={company} scenario={scenarioEditor} marketDataStale={marketDataStale} valuationReason={valuationAvailabilityReason(company)} source={(key) => sourceLine(company, key)} />}
-            {section === "Valuation" && <ValuationView company={company} scenario={scenarioEditor} />}
+            {section === START_SECTION && <StudentExpectations company={company} scenario={{ ...scenarioEditor, ...scenarioActions }} marketDataStale={marketDataStale} valuationReason={valuationAvailabilityReason(company)} source={(key) => sourceLine(company, key)} />}
+            {section === "Valuation" && <ValuationView company={company} scenario={{ ...scenarioEditor, ...scenarioActions }} />}
             {section === "Catalysts & Risks" && <CatalystsView company={company} />}
             {section === "What Changed?" && <ChangesView company={company} count={snapshotCount} state={snapshotState} diff={diff} message={snapshotMessage} corrupt={snapshotStoreCorrupt} onSave={saveSnapshot} onClear={clearSnapshots} />}
           </div>

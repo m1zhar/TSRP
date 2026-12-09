@@ -39,7 +39,8 @@ export function StudentExpectations({ company: c, scenario, marketDataStale, val
     <section className="content-panel student-panel student-takeaway" aria-labelledby="price-question">
       <h2 id="price-question">What does today’s stock price already assume?</h2>
       <p className="student-lead">{takeaway}</p>
-      {exact ? <p>Implied growth is the growth this model needs to justify the price. It solves for growth while holding the cash-flow margin and discount rate fixed at {pct(c.model_fcf_margin)} and {pct(c.discount_rate)}. Treat it as a model result.</p>
+      {finite(c.price) && <p className="student-note">{c.is_demo ? "Sample share price" : "Observed share price"} {money(c.price, c.trading_currency)} · {c.trading_currency}{c.market_at && ` · ${dateLabel(c.market_at, true)} UTC`}</p>}
+      {exact ? <p>Implied growth is the growth this model needs to justify the price. TSRP holds the cash-flow margin target and discount rate fixed while it solves for growth.</p>
         : <p>{bounded ? `The model only tested ${pct(c.solver_low)} to ${pct(c.solver_high)} with these assumptions.` : missingGrowth(c, marketDataStale, valuationReason)}</p>}
 
       <dl className="student-comparison">
@@ -47,7 +48,7 @@ export function StudentExpectations({ company: c, scenario, marketDataStale, val
         </div>
         <div><dt><small>Observed performance</small>Past revenue growth</dt><dd><strong className="tabular">{history ? pct(c.historical_growth) : "Unavailable"}</strong><span>{history ? `Annualized over ${c.historical_growth_years.toFixed(1)} years${historyDates ? ` · ${historyDates}` : ""}` : "Comparable annual revenue for at least two years is needed."}</span></dd>
         </div>
-        <div><dt><small>Model assumptions</small>Cash-flow margin and discount rate</dt><dd><strong className="tabular">{pct(c.model_fcf_margin)} / {pct(c.discount_rate)}</strong><span>Share of sales that turns into cash and the return used to value future cash.</span></dd>
+        <div><dt><small>Model assumptions</small>Cash-flow margin and discount rate</dt><dd><strong className="tabular">{pct(c.model_fcf_margin)} / {pct(c.discount_rate)}</strong><span>The first is the share of sales that becomes cash in the long run. The second is the return used to value future cash.</span></dd>
         </div>
       </dl>
       {history && exact && <p className="student-note">Compare the scale of these growth rates. The historical period and the forecast cover different years.</p>}

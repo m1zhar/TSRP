@@ -90,7 +90,7 @@ export function ScenarioEditor({
       {Object.keys(validationErrors).length > 0 && <div className="form-error scenario-validation-summary" id="scenario-validation-summary" role="alert" tabIndex={-1}>
         <strong>Correct the highlighted inputs.</strong>
         <ul>{(Object.keys(fields) as (keyof Assumptions)[]).filter((field) => validationErrors[field]).map((field) => <li key={field}>
-          {fields[field].label}. {validationErrors[field]}
+          <a href={`#scenario-${field}`}>{fields[field].label}. {validationErrors[field]}</a>
         </li>)}</ul>
       </div>}
       <div className="assumption-actions">
@@ -102,7 +102,7 @@ export function ScenarioEditor({
     <div className="student-scenario-status" role="status" aria-atomic="true">
       {loading ? <p>Updating the estimate…</p> : value != null ? <div className={`student-scenario-value${result ? " scenario-result" : ""}`}>
         <div><span>{result ? "Scenario business value" : "Baseline business value"}</span><strong className="tabular">{money(value, currency, true)}</strong><small>{currency} · Value of the business before the cash and debt adjustment</small></div>
-        {result?.equity_value != null && <div><span>Value for shareholders</span><strong className="tabular">{money(result.equity_value, currency, true)}</strong><small>{currency} · After cash, debt and identified ownership claims</small></div>}
+        {result && <div><span>Value for shareholders</span><strong className="tabular">{result.equity_value === null ? "Unavailable" : money(result.equity_value, currency, true)}</strong><small>{result.equity_value === null ? "The calculation needs comparable cash and debt figures." : `${currency} · After cash, debt and identified ownership claims`}</small></div>}
       </div> : <p>{error ? "Scenario value unavailable." : "Enter the starting growth, cash-flow margin and discount rate to see a scenario value."}</p>}
     </div>
     {result && <AssumptionImpactSummary impact={result.assumption_impact} currency={currency} />}
