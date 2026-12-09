@@ -9,14 +9,27 @@ export async function verifyStudentJourney(origin) {
   const browser = await chromium.launch({ executablePath });
   try {
     for (const width of [1440, 390]) {
-      const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 500, hasTouch: width < 500 });
+      const context = await browser.newContext({
+        viewport: { width, height: 900 }, isMobile: width < 500, hasTouch: width < 500,
+        ignoreHTTPSErrors: true, // The smoke harness creates an ephemeral loopback certificate.
+      });
       const page = await context.newPage();
       const pageErrors = [];
       page.on("pageerror", (error) => pageErrors.push(error.message));
       await page.goto(origin, { waitUntil: "domcontentloaded" });
+      const analysis = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname === "/api/analyze" && url.searchParams.get("ticker") === "TSRP-DEMO";
+      }, { timeout: 15_000 });
       await page.getByRole("link", { name: "Try sample company", exact: true }).click();
+      try {
+        assert.equal((await analysis).status(), 200);
+      } catch (error) {
+        throw new Error(`Could not open the sample at ${width}px. ${await page.locator("main").innerText()}`, { cause: error });
+      }
+      await page.getByRole("heading", { name: "Northstar Equipment (demo)", exact: true }).waitFor();
       await page.getByRole("heading", { name: "What does today’s stock price already assume?" }).waitFor();
-      await page.getByText("Demo data", { exact: true }).waitFor();
+      await page.locator(".ticker-pill").filter({ hasText: /^Demo data$/u }).waitFor();
       assert.match(await page.locator(".student-lead").innerText(), /model needs revenue to grow by \d/u);
       const comparison = await page.locator(".student-comparison").innerText();
       assert.match(comparison, /Past revenue growth/u);

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { request } from "node:http";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { createHmac } from "node:crypto";
-import { cp, mkdtemp, rm, symlink } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
@@ -28,6 +29,7 @@ async function allocatePort() {
 const frontendPort = await allocatePort();
 const apiPort = await allocatePort();
 const proxyPort = await allocatePort();
+const browserPort = process.env.TSRP_STUDENT_BROWSER_TEST === "1" ? await allocatePort() : null;
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, "../..");
 const configuredPython = process.env.TSRP_PYTHON;
@@ -38,7 +40,7 @@ if (configuredPython) {
     : resolve(process.cwd(), configuredPython);
 }
 const publicOrigin = `http://${host}:${proxyPort}`;
-const canonicalOrigin = "https://tsrp-production-smoke.invalid";
+const canonicalOrigin = browserPort ? `https://${host}:${browserPort}` : "https://tsrp-production-smoke.invalid";
 const observedNonces = new Set();
 const apiTestSecret = "local-production-smoke-api-secret-not-for-deployment-123456";
 const scenarioTestSecret = "local-production-smoke-scenario-secret-not-for-deployment-123456";
@@ -133,7 +135,7 @@ for (const stream of [server.stdout, server.stderr]) {
   stream.on("data", (chunk) => { serverOutput = `${serverOutput}${chunk}`.slice(-4000); });
 }
 
-const proxy = createHttpServer((incoming, outgoing) => {
+function forwardRequest(incoming, outgoing) {
   const isFrontendApiRequest = incoming.url === "/api/backend-token" || incoming.url?.startsWith("/api/auth/") === true;
   const isApiRequest = incoming.url?.startsWith("/api/") === true && !isFrontendApiRequest;
   const upstreamPort = isApiRequest ? apiPort : frontendPort;
@@ -152,7 +154,9 @@ const proxy = createHttpServer((incoming, outgoing) => {
     outgoing.end("The local integration upstream is unavailable.");
   });
   incoming.pipe(upstream);
-});
+}
+const proxy = createHttpServer(forwardRequest);
+let browserProxy;
 
 async function waitForProcessUrl(url, child, output, label) {
   const deadline = Date.now() + 20_000;
@@ -561,10 +565,23 @@ try {
   assert.equal(rejectedTicker.status, 400, "Phone-like ticker input must be rejected before provider access.");
   assert.equal(rejectedTickerPayload.error?.code, "personal_data_not_allowed");
   assert.equal(JSON.stringify(rejectedTickerPayload).includes("14155550134"), false);
-  if (process.env.TSRP_STUDENT_BROWSER_TEST === "1") await verifyStudentJourney(publicOrigin);
+  if (browserPort) {
+    // Chromium must send the real HTTPS origin that production pins for token requests.
+    const key = join(productionFrontend, "browser-test-key.pem");
+    const cert = join(productionFrontend, "browser-test-cert.pem");
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+      "-subj", `/CN=${host}`, "-addext", `subjectAltName=IP:${host}`, "-keyout", key, "-out", cert], { stdio: "ignore" });
+    browserProxy = createHttpsServer({ key: await readFile(key), cert: await readFile(cert) }, forwardRequest);
+    await new Promise((resolve, reject) => {
+      browserProxy.once("error", reject);
+      browserProxy.listen(browserPort, host, resolve);
+    });
+    await verifyStudentJourney(canonicalOrigin);
+  }
   console.log(`Synthetic production analysis timings (local only; no provider calls): first analysis ${coldAnalysisMs.toFixed(1)} ms, repeated warm-process analysis ${warmAnalysisMs.toFixed(1)} ms.`);
   console.log("Production-mode HTTP integration passed: anonymous reviewer page and short-lived same-origin API token, ticker/section deep links, privacy disclosure, synthetic company analysis and signed valuation scenario through Next.js→ASGI, search/snapshot comparison, method rejection, and server-side personal-data rejection. Cross-origin token requests were rejected. Yahoo and SEC were mocked/unavailable; no public provider calls.");
 } finally {
+  if (browserProxy?.listening) await new Promise((resolve) => browserProxy.close(resolve));
   if (proxy.listening) await new Promise((resolve) => proxy.close(resolve));
   for (const child of [server, apiServer]) {
     if (processStartErrors.has(child)) continue;
