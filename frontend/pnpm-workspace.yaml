@@ -1,19 +1,21 @@
 allowBuilds:
   unrs-resolver: true
 overrides:
+  # GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4.
+  'minimatch@>=7.0.0 <11.0.8': 11.0.8
   # GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f.
   'cross-spawn@>=7.0.0 <7.1.1': 7.1.1
   # GHSA-mrhx-c7xc-m3w5: patch only the affected v4 development-tool dependency.
   'zod@>=4.0.0 <4.6.6': 4.6.6
 minimumReleaseAgeExclude:
   - zod@4.6.6
-  - '@next/env@16.4.1'
-  - '@next/swc-darwin-arm64@16.4.1'
-  - '@next/swc-darwin-x64@16.4.1'
-  - '@next/swc-linux-arm64-gnu@16.4.1'
-  - '@next/swc-linux-arm64-musl@16.4.1'
-  - '@next/swc-linux-x64-gnu@16.4.1'
-  - '@next/swc-linux-x64-musl@16.4.1'
-  - '@next/swc-win32-arm64-msvc@16.4.1'
-  - '@next/swc-win32-x64-msvc@16.4.1'
-  - next@16.4.1
+  - '@next/env@16.4.5'
+  - '@next/swc-darwin-arm64@16.4.5'
+  - '@next/swc-darwin-x64@16.4.5'
+  - '@next/swc-linux-arm64-gnu@16.4.5'
+  - '@next/swc-linux-arm64-musl@16.4.5'
+  - '@next/swc-linux-x64-gnu@16.4.5'
+  - '@next/swc-linux-x64-musl@16.4.5'
+  - '@next/swc-win32-arm64-msvc@16.4.5'
+  - '@next/swc-win32-x64-msvc@16.4.5'
+  - next@16.4.5
